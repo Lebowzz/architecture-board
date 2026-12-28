@@ -13,7 +13,7 @@ Claude --stdio--> mcp/index.mjs --WebSocket--> server/index.mjs --WebSocket--> t
 - Data folder: `ARCHBOARD_HOME`, or `<user home>/ArchitectureBoard`.
 - While running, the server keeps `<data folder>/.server.json`: `{ "port": 4777, "token": "...", "pid": 123, "version": "1.0.0" }`. A leftover file may point to a server that is gone, so always test the connection.
 - Health check: `GET http://127.0.0.1:<port>/api/health` returns `{ "app": "architecture-board", "version", "windows": <open app windows>, "pid" }`.
-- Start: `node server/index.mjs` (add `--open` to open an app window too). It picks another port if 4777 is taken. If a server already runs for the same data folder, it does not start a second one: with `--open` it opens a window on the running one, then exits.
+- Start: `node server/index.mjs` (add `--open` to open an app window too). It picks another port if 4777 is taken. If a server already runs for the same data folder, it does not start a second one: with `--open` it opens a window on the running one, then exits. The shortcuts run `node server/start.mjs`, which does this in the background and shows a console only when it fails.
 - Open a window on a running server: `POST /api/open-window` with header `x-token: <token>`, and as JSON `{ "boards": ["name"] }` for certain boards. Several open side by side. When starting the server, use `--open --board=<name>`.
 - The health check also gives `boards`: the names of the boards on screen.
 - `<data folder>/.folders.json` says which boards the Claude sessions of a folder work with: `{ "<folder>": ["<board>"] }`. The MCP reads its folder from `CLAUDE_PROJECT_DIR`, or else uses the folder it was started in. `GET` and `PUT /api/folders` read and change it for the app.

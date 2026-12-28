@@ -1,21 +1,216 @@
 # Architecture board
 
-A drag-and-drop board for software architecture. Put several projects side by side, drag components from one to another, and see what connects to what.
+Architecture board is a drawing app for how software fits together. You drag components such as apps, databases and AI models onto a board, connect them, and see what depends on what.
 
-It is a local program, like Blender: you install it, and your files stay on your computer. No account, no cloud, no tracking. It only contacts GitHub, to look for updates. Your boards are never part of this repository.
+![A board with two projects, Shop today and Shop next. Each reads from left to right, from the customer to the data, and components are marked New, Rework, Keep or Drop.](docs/images/flow.png)
+
+**Who it is for:** anyone who has to understand, explain or change a software system. You do not need to write code to use it.
+
+**What you can do with it:**
+
+- Put the system you have beside the one you want, and drag parts from one to the other.
+- See the same board in three ways: what comes after what, what each service does, and where things run.
+- Mark what to keep, rework, drop or build new.
+- Ask Claude to draw or change a board, and watch it work.
+
+It runs on your own computer. There is no account and no tracking, and your boards are files in your user folder.
+
+**[Install it](#install)** · [How it connects](#how-it-connects) · [How to use it](#how-to-use-it) · [Work on it with Claude](#work-on-it-with-claude)
 
 ## Install
 
-You need [Node.js](https://nodejs.org) 22 or newer, and Edge or Chrome.
+> [!IMPORTANT]
+> This repository is private for now. You need a GitHub account that has been given access to it. If the links below say "Page not found", sign in to GitHub first, or ask the owner for access.
 
-```
-git clone <this repository>
-cd architecture-board
-npm ci
-npm start
+### Windows
+
+1. Sign in to GitHub in your browser and open [this repository](https://github.com/Lebowzz/architecture-board).
+2. Click the green **Code** button, then **Download ZIP**.
+3. Right-click the downloaded file, choose **Extract All**, and open the new folder until you see a file called **Install**.
+4. Double-click **Install** and answer the questions. Windows may ask whether you trust it, because the file is not signed.
+5. If GitHub asks you to sign in, use the account that has access. The app needs this for updates too.
+
+You can delete the ZIP file and its folder afterwards.
+
+The installer needs no administrator rights for the app itself. It checks for [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 22 or newer. If one is missing, it tells you, and offers to get it with winget, the installer that comes with Windows. It then puts the app in the Start menu, and asks before it adds a desktop shortcut or connects Claude Code.
+
+**To open the app,** press the Windows key, type **Architecture board** and press Enter.
+
+**To keep it on the taskbar,** search for it in Start, right-click it and choose **Pin to taskbar**. Pin it from Start, not from the open window: a pin made from the window only works while the app is already running.
+
+<details>
+<summary>Install by pasting two lines instead</summary>
+
+If you already have Git and Node.js, or if Windows does not let you open the downloaded file, open PowerShell and paste:
+
+```powershell
+git clone https://github.com/Lebowzz/architecture-board.git "$env:LOCALAPPDATA\Programs\architecture-board"
+& "$env:LOCALAPPDATA\Programs\architecture-board\Install.cmd"
 ```
 
-On Windows you can double-click `Architecture board.cmd` instead of the last two lines.
+</details>
+
+### macOS and Linux
+
+You need Git, Node.js 22 or newer, and Chrome or Edge. Paste this in a terminal:
+
+```sh
+git clone https://github.com/Lebowzz/architecture-board.git ~/architecture-board
+sh ~/architecture-board/installer/install.sh
+```
+
+If Git does not ask you to sign in and says the repository is not found, sign in with the [GitHub CLI](https://cli.github.com) first (`gh auth login`), then paste it again.
+
+The script adds the app to your apps menu, and asks before it connects Claude Code.
+
+> [!NOTE]
+> The script was tested on Ubuntu, without a desktop: the menu entry was made and started the app, but nobody has clicked it in a real menu yet. It has **not** been tried on a Mac.
+
+### Repair or remove
+
+- **Repair:** run the installer again. It repairs the copy you have.
+- **Remove on Windows:** search for **Uninstall Architecture board** in Start. It removes the app and its shortcuts, and asks before it removes the connection with Claude Code.
+- **Remove on macOS and Linux:** run `sh ~/architecture-board/installer/install.sh --uninstall`.
+
+Removing the app never deletes your boards. They stay in the `ArchitectureBoard` folder in your user folder.
+
+## How it connects
+
+```mermaid
+flowchart TB
+  subgraph pc["Your computer"]
+    window["<b>App window</b><br/>where you draw"]
+    server["<b>Local server</b><br/>a small program in the background"]
+    files[("<b>Your boards</b><br/>ArchitectureBoard folder")]
+    mcp["<b>MCP server</b><br/>gives Claude its tools"]
+    claude["<b>Claude Code or<br/>Claude Desktop</b>"]
+  end
+  github["<b>GitHub</b>"]
+  anthropic["<b>Claude service</b>"]
+
+  window <--> server
+  server <-->|reads and saves| files
+  claude <-->|optional| mcp
+  mcp <--> server
+  server -.->|looks for updates| github
+  claude -.->|your conversation| anthropic
+```
+
+- **The app window** is where you draw. It is an Edge or Chrome window without the browser's buttons.
+- **The local server** starts with the app. It saves your boards and passes Claude's actions to the window. Other computers cannot reach it. After you close the window it stays in the background until you sign out or restart, so the app opens quickly.
+- **Your boards** are ordinary files in the `ArchitectureBoard` folder.
+- **The MCP server** is optional. It is the piece that lets Claude read and change a board. Claude starts it when it needs it.
+
+### What stays on your computer, and what does not
+
+| | Where it goes |
+|---|---|
+| Your boards, their versions and settings | They stay on your computer. The app never uploads them |
+| Looking for updates | The app asks GitHub for the newest version, with the GitHub sign-in on your computer. Nothing about your boards is sent |
+| Installing an update | The new version comes from GitHub. Packages it needs come from npm, the public library of JavaScript packages |
+| What Claude reads from a board, screenshots included | It becomes part of your conversation with Claude, like anything you type there. If a board must not leave your computer, do not ask Claude to work on it |
+
+### Which board Claude works on
+
+Each folder you start Claude in is paired with its own board. The first time you ask about the board in a folder, Claude asks which one belongs there, and remembers it. From then on, Claude in that folder works only on that board, whichever window is in front. Sessions in different projects do not get mixed up.
+
+One session can also work with several boards, up to four. Tell it which ones, for example: "Also use the Shop board, only for this session."
+
+## How to use it
+
+The app starts with an example, a made-up shop. Try things on it: Ctrl+Z undoes them.
+
+### Three ways to look at a board
+
+**Flow** shows what comes after what. Each project reads from left to right, worked out from the connections. It is the picture at the top of this page.
+
+**Services** lists everything that does work: tools, APIs, workflows, jobs and code. Each row says what starts it, what it does, what it works with and what it gives back.
+
+![The Services view: a table with a row for each service. Tool server starts when the assistant calls a tool, works in three stages, and gives back products or an order number.](docs/images/services.png)
+
+**Boxes** shows where things run. Here you arrange everything yourself.
+
+![The Boxes view: the two projects next to each other, with components inside boxes such as Customers, Cloud services and Storage.](docs/images/boxes.png)
+
+### Look inside a component
+
+Some components have steps inside. In Flow, click one that says how many steps it has.
+
+![Tool server opened in place. It shows three stages, Understand the request, Do it and Answer, with lines to the components each step uses.](docs/images/steps.png)
+
+### Everything you can do
+
+**Draw**
+
+| To do this | Do that |
+|---|---|
+| Add a component | Drag it from the left, or click it |
+| Connect two components | Point at one, then drag from a blue dot to the other |
+| Edit, mark as Keep, Rework, Drop or New | Click it and use the panel on the right |
+| Make main software stand out | Click the component and choose Main, Normal or Supporting. In Flow, main ones are bigger, and supporting ones move below |
+| Mark a design pattern, such as Adapter | Click the component and choose it under Design pattern |
+| Start from a popular library | Choose **Start from a library** on the left. LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK and Microsoft Agent Framework are ready, with what runs in which resource and what is inside |
+
+**Look**
+
+| To do this | Do that |
+|---|---|
+| Change the view | Choose Flow, Services or Boxes at the top |
+| See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright |
+| See the steps inside a workflow | In Flow, click a component that says how many steps it has. In Services, click a row. Click a step for details, and Esc to go back. Claude can add the steps |
+| See where a component runs | Click it to see what it **runs in**, or click a resource to see what is **inside it** |
+| See where a pattern is used | Click it in the Patterns bar at the top |
+| See only the structure | In Flow, choose **Structure only**. Tools, code and details are left out. What runs inside a host or cloud is shown as that one resource |
+| See projects next to each other | In Flow, choose **Side by side** at the top, or **Stacked** for one below the other |
+| Change the order of the projects | In Flow, drag a project by its name, or click the name and use the buttons on the right. Boxes keeps its own places |
+
+**Take parts from one project to another**
+
+| To do this | Do that |
+|---|---|
+| Copy a component to another project | Drag it onto that project. Drop it on a component there to connect it after that one. Hold Alt, or choose Move at the top, to take the original out instead |
+| Take everything that follows it too | In Flow, choose **With what follows** at the top, then drag. What the other project already has, under the same name and type, is used again. When you move, anything others still use is copied, so nothing breaks |
+| Start a new architecture from an old one | Click the project's name, then choose **Structure only** or **Everything** under Start a new project from this one |
+
+**Select and undo**
+
+| To do this | Do that |
+|---|---|
+| Select several | Hold Shift (or Ctrl) and click them, or hold Shift and drag a box around them. Ctrl+A selects all, Esc none |
+| Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V. In Boxes it lands at the pointer. In Flow it goes into the project you clicked, or else the one under the pointer. It also works between boards and windows |
+| Duplicate, remove | Ctrl+D, Delete |
+| Undo, redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
+| Move a little | Arrow keys in Boxes, with Shift for bigger steps |
+
+**Work with several boards**
+
+| To do this | Do that |
+|---|---|
+| Keep projects apart | Give each its own board: open the menu with the board's name and choose **New board**. Or click a project's name and choose **Copy to a board of its own** |
+| Open several boards | In the same menu, use the buttons beside a board: one opens it in another window, the other shows it **side by side** with this one. In a normal browser it opens as a tab |
+
+![One window with two boards side by side: the shop on the left, and a board started from the LangGraph library on the right.](docs/images/side-by-side.png)
+
+## Work on it with Claude
+
+Ask Claude in your own words, for example: "Draw how this project works on the board" or "Add a cache after the order service." A cursor named Claude does each action in the open window, one at a time. Press **Stop** whenever you want it to stop.
+
+![Claude at work: its orange cursor is on a new component called Order cache, with a message beside it, and a Stop button at the bottom.](docs/images/claude.png)
+
+The installer can connect Claude Code for you. To do it by hand, or to use Claude Desktop, see [Architecture board for Claude](mcp/README.md). It also lists everything Claude can do on a board.
+
+The menu with the board's name shows which folders use the board, and can remove them.
+
+## Your files
+
+Boards are saved in `ArchitectureBoard` in your user folder. Set `ARCHBOARD_HOME` to use another place.
+
+- **Autosave:** every change is saved within a second.
+- **Versions:** while you work, an older state is kept every 5 minutes (the latest 100). Press Ctrl+S, or open **Versions**, to save one with a name. Named versions are kept for good. Click a version to look at it, and go back if you want. Going back first keeps the current state, so nothing is lost.
+- **Deleting** a board moves it to the `.trash` folder.
+- **Sharing:** Export a copy, and the other person imports it.
+
+Boards are never part of this repository.
 
 ## Updates
 
@@ -23,56 +218,23 @@ The app looks on GitHub for a newer version when a window opens, every hour afte
 
 - Only what is on the `main` branch counts.
 - Your boards are not touched. If an update fails, the version you had comes back.
-- It uses git and the GitHub sign-in on your computer. Nothing about you or your boards is sent.
+- Restart Claude sessions that were open during an update.
 - To switch this off, set `ARCHBOARD_UPDATES=off`. You can then update with `git pull` and `npm ci`.
 
-## Use
+## If something goes wrong
 
-| To do this | Do that |
+| What you see | What to do |
 |---|---|
-| Add a component | Drag it from the left, or click it |
-| See what comes before what | Choose Flow at the top. Each project reads from left to right, worked out from the connections |
-| Get an overview of every service: tools, APIs, workflows, jobs and code | Choose Services at the top. Each row says what starts it, what it does, what it works with and what it gives back. Click one to see its steps |
-| See where things run, and arrange them | Choose Boxes at the top. In any view, click a component to see what it **runs in**, or a resource to see what is **inside it** |
-| Copy it to another project | Drag it onto that project. Drop it on a component there to connect it after that one. Hold Alt, or choose Move at the top, to take the original out instead |
-| Take everything that follows it too | In Flow, choose **With what follows** at the top, then drag. What the other project already has, under the same name and type, is used again. When you move, anything others still use is copied, so nothing breaks |
-| Change the order of the projects | In Flow, drag a project by its name, or click the name and use the buttons on the right. Boxes keeps its own places |
-| See projects next to each other | In Flow, choose **Side by side** at the top, or **Stacked** for one below the other |
-| See only the structure | In Flow, choose **Structure only**. Tools, code and details are left out. What runs inside a host or cloud is shown as that one resource |
-| Start from a popular library | Choose **Start from a library** on the left. LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK and Microsoft Agent Framework are ready, with what runs in which resource and what is inside |
-| Start a new architecture from an old one | Click the project's name, then choose **Structure only** or **Everything** under Start a new project from this one |
-| Connect two components | Point at one, then drag from a blue dot to the other |
-| See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright |
-| Edit, mark as Keep, Rework, Drop or New | Click it and use the panel on the right |
-| Make main software stand out | Click the component and choose Main, Normal or Supporting. In Flow, main ones are bigger, and supporting ones move below |
-| See the steps inside a workflow | In Flow, click a component that says how many steps it has. Click a step for details, and Esc to go back. Claude can add the steps |
-| Mark a design pattern, such as Adapter | Click the component and choose it under Design pattern |
-| See where a pattern is used | Click it in the Patterns bar at the top |
-| Select several | Hold Shift (or Ctrl) and click them, or hold Shift and drag a box around them. Ctrl+A selects all, Esc none |
-| Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V. In Boxes it lands at the pointer. In Flow it goes into the project you clicked, or else the one under the pointer. It also works between boards and windows |
-| Duplicate, remove | Ctrl+D, Delete |
-| Undo, redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
-| Move a little | Arrow keys in Boxes, with Shift for bigger steps |
-| Keep projects apart | Give each its own board: open the menu with the board's name and choose **New board**. Or click a project's name and choose **Copy to a board of its own** |
-| Open several boards | In the same menu, use the buttons beside a board: one opens it in another window, the other shows it **side by side** with this one. In a normal browser it opens as a tab |
-| Save a named version | Ctrl+S, or Versions |
+| The app could not be downloaded | Open this repository in your browser. If you cannot see it there, your account has no access yet |
+| The app does not open | Run the installer again. If that does not help, open `Architecture board.cmd` in the app's folder: it shows what is wrong |
+| GitHub could not be reached | Check your internet connection, and that this computer is signed in to GitHub |
+| Two buttons on the Windows taskbar | The pin and the open window are made to share one button, but only in the first profile of Edge or Chrome. With another profile they stay apart. The app works the same |
 
-## Your files
-
-Boards are saved in `ArchitectureBoard` in your user folder (set `ARCHBOARD_HOME` to use another place).
-
-- **Autosave:** every change is saved within a second.
-- **Versions:** while you work, an older state is kept every 5 minutes (the latest 100). Versions you name are kept for good. Open Versions, click one to look at it, and go back if you want. Going back first keeps the current state, so nothing is lost.
-- **Deleting** a board moves it to the `.trash` folder.
-- **Sharing:** Export a copy, and the other person imports it.
-
-## Let Claude work on it
-
-The [MCP server](mcp/README.md) lets Claude read and change the open board while you watch its cursor. You can press Stop at any time. What Claude reads becomes part of your conversation with Claude.
-
-Each project folder has its own board. The first time you ask Claude in a folder about the board, it asks which board belongs there, and remembers it. From then on, Claude in that folder works only on that board, whichever window is in front, so sessions in different projects do not get mixed up. When one session needs several boards, tell it which ones. The menu with the board's name shows which folders use the board, and can remove them.
+On Windows, the installer puts the app in `%LOCALAPPDATA%\Programs\architecture-board`. If you run it from a copy you cloned with git yourself, it sets up that copy instead.
 
 ## For developers
+
+To run it from a clone without the installer: `npm ci`, then `npm start`.
 
 New work goes on the `sit` branch and is tested there. It is merged into `main` when it is approved, and everyone's app then offers it as an update. Raise `version` in `package.json` with each release.
 
@@ -90,4 +252,6 @@ npm run start:test
 - `src/`: the app (React, React Flow). Component shapes are in `src/kinds.tsx`.
 - `server/`: the local server, which keeps the files. It only listens on this computer.
 - `mcp/`: the MCP server. [PROTOCOL.md](PROTOCOL.md) describes how the three talk.
-- `npm test` builds the app and tests it in a real browser with a temporary folder.
+- `installer/`: the installers, and the icon. `Install.cmd` and `Uninstall.cmd` start the one for Windows.
+- `docs/`: the pictures on this page. `node docs/make-screenshots.mjs` takes them again.
+- `npm test` builds the app and tests it in a real browser, and tests the installer, all in temporary folders. It takes a few minutes.

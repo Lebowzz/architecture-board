@@ -2,17 +2,17 @@
 
 This MCP server lets Claude work in the open Architecture board window. You see a cursor named "Claude" move and do each action, one at a time. If the app is closed, it opens by itself.
 
-Each folder you start Claude in is paired with its own board or boards, and that session reaches only those. The first time, Claude asks which board belongs to the folder. After an update of the app, restart Claude sessions that were already open.
-
-You need Node.js and the app itself, installed as described in the main README. Replace `<path>` below with the folder that holds this repository.
+Each folder you start Claude in is paired with its own board or boards. [Which board Claude works on](../README.md#which-board-claude-works-on) explains how. After an update of the app, restart Claude sessions that were already open.
 
 ## Add it to Claude Code
 
+The [installer](../README.md#install) offers to do this for you. To do it by hand, replace `<path>` with the folder that holds the app. On Windows, the installer puts it in `C:/Users/<your name>/AppData/Local/Programs/architecture-board`.
+
 ```
-claude mcp add architecture-board -- node <path>/mcp/index.mjs
+claude mcp add --scope user architecture-board -- node "<path>/mcp/index.mjs"
 ```
 
-This adds it for the current project. Put `--scope user` after `add` to have it in all your projects.
+This adds it for all your projects. Leave out `--scope user` to add it only for the current one.
 
 ## Add it to Claude Desktop
 
@@ -61,7 +61,7 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 
 ## Privacy
 
-The app, its files and this server all stay on your computer, and this server only connects to your own machine. But what Claude reads from a board, including screenshots, becomes part of your conversation with Claude, like anything you type there. If a board must not leave your computer, do not ask Claude to work on it.
+This server only connects to your own computer. But what Claude reads from a board, including screenshots, becomes part of your conversation with Claude. See [what stays on your computer, and what does not](../README.md#what-stays-on-your-computer-and-what-does-not).
 
 ## Test
 

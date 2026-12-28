@@ -1,2 +1,6 @@
 * text=auto eol=lf
 *.cmd eol=crlf
+*.sh eol=lf
+*.ico binary
+*.icns binary
+*.png binary
