@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { example } from './example'
 import { asked, here } from './panes'
+import { practising } from './practice/boundary'
 import { boardText, parseBoard, useBoard, type Board } from './store'
 
 export type FileRow = { name: string; modified: string }
@@ -22,6 +23,8 @@ const plain = (b: Board) => { const { nodes, edges } = JSON.parse(boardText(b));
 
 type Disk = {
   name?: string; rev: number; files: FileRow[]; folder: string; versions: Version[]; state: 'saved' | 'saving' | 'failed'; problem?: string
+  /** This computer had no board yet, so the example was made */
+  fresh?: boolean
   /** An older version being looked at. Nothing is saved while it is open. */
   looking?: Version
   start(): Promise<void>
@@ -52,7 +55,7 @@ export const useDisk = create<Disk>((set, get) => ({
     const pick = files.find((x) => x.name.toLowerCase() === want?.toLowerCase()) ?? files[0]
     if (own && pick && pick.name.toLowerCase() !== own.toLowerCase()) useBoard.getState().say(`There is no board called “${own}” any more, so this is another one.`)
     if (pick) await get().open(pick.name)
-    else await get().make('Example', example())
+    else { await get().make('Example', example()); set({ fresh: true }) }
   },
   refresh: async () => { const { files, folder } = await api('GET', 'files'); set({ files, folder }) },
   open: async (name) => {
@@ -132,4 +135,4 @@ useBoard.subscribe((s, p) => {
   timer = setTimeout(() => void useDisk.getState().flush().then(() => useDisk.getState().loadVersions()).catch(() => {}), 700)
 })
 addEventListener('pagehide', () => void useDisk.getState().flush().catch(() => {}))
-addEventListener('beforeunload', (e) => { if (dirty) { void useDisk.getState().flush().catch(() => {}); e.preventDefault() } })
+addEventListener('beforeunload', (e) => { if (dirty && !practising) { void useDisk.getState().flush().catch(() => {}); e.preventDefault() } })

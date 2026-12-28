@@ -30,6 +30,7 @@ The app looks on GitHub for a newer version when a window opens, every hour afte
 
 | To do this | Do that |
 |---|---|
+| Learn by doing | Press the question mark at the top right and choose a guided tour. You practise on a made-up board, and your own boards are not touched |
 | Add a component | Drag it from the left, or click it |
 | See what comes before what | Choose Flow at the top. Each project reads from left to right, worked out from the connections |
 | Get an overview of every service: tools, APIs, workflows, jobs and code | Choose Services at the top. Each row says what starts it, what it does, what it works with and what it gives back. Click one to see its steps |
@@ -90,4 +91,5 @@ npm run start:test
 - `src/`: the app (React, React Flow). Component shapes are in `src/kinds.tsx`.
 - `server/`: the local server, which keeps the files. It only listens on this computer.
 - `mcp/`: the MCP server. [PROTOCOL.md](PROTOCOL.md) describes how the three talk.
+- `src/practice/`: the guided tours. Practice runs in a frame of its own over the app. `boundary.ts` answers its requests from memory, keeps its settings in memory and keeps Claude out. To add a tour, add its steps to `tours.ts`; `tests/tours.test.mjs` then walks it when you add its name to `TOURS`.
 - `npm test` builds the app and tests it in a real browser with a temporary folder.

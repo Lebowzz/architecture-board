@@ -15,6 +15,8 @@ import { CLIP, clipOf, paste, readClip } from './clip'
 import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
 import { LibraryPicker } from './librarypicker'
+import { Tours, showTours } from './practice/list'
+import { practising } from './practice/boundary'
 
 const nodeTypes = { part: Part, area: Box, project: Box, steps: Steps }, edgeTypes = { link: Link }
 const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'That did not work.')
@@ -22,7 +24,7 @@ const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'Th
 const freeName = (n: string) => { const { files } = useDisk.getState(); let out = n; for (let i = 2; files.some((f) => f.name.toLowerCase() === out.toLowerCase()); i++) out = `${n} ${i}`; return out }
 const fileName = (n: string) => n.replace(/[^\p{L}\p{N} ._()&+-]/gu, ' ').replace(/^[^\p{L}\p{N}]+|[. ]+$/gu, '').slice(0, 70)
 /** A window of its own, or a tab when the app runs in a normal browser. */
-const openApart = async (names: string[]) => { if (matchMedia('(display-mode: browser)').matches) tab(names); else await api('POST', 'open-window', { boards: names }) }
+const openApart = async (names: string[]) => { if (practising) throw new Error('This would open in a window of its own. In practice, find it in the menu with the board’s name.'); if (matchMedia('(display-mode: browser)').matches) tab(names); else await api('POST', 'open-window', { boards: names }) }
 /** Copies a project to a board of its own. The project here stays. */
 async function ownBoard(n: BNode) {
   const { nodes, edges, say } = useBoard.getState(), D = useDisk.getState(), clip = readClip(clipOf({ nodes, edges }, [n.id])!.text)!
@@ -53,7 +55,7 @@ function Library({ pick }: { pick(): void }) {
   )
   const shown = areas.filter(hit)
   return (
-    <aside className="library" aria-label="Components">
+    <aside className="library" data-tour="components" aria-label="Components">
       <button className="solid" data-do="libraries" title="Ready-made architectures: LangChain, LangGraph, LlamaIndex and more" onClick={pick}>Start from a library</button>
       <input id="find-kind" type="search" placeholder="Find a component" aria-label="Find a component" value={find} onChange={(e) => setFind(e.target.value)} />
       <div className="shelf">
@@ -113,7 +115,7 @@ function Details() {
             {n.type === 'area' ? areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : categories.map((c) => <optgroup key={c.id} label={c.name}>{kinds.filter((k) => k.cat === c.id).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</optgroup>)}
           </select></>}
         {n.type === 'project' && <fieldset><legend>Color</legend><div className="swatches">{colors.map((c) => <button key={c} aria-label={`Color ${c}`} aria-pressed={n.data.color === c} style={{ background: c }} onClick={() => S.patch(n.id, { color: c })} />)}</div></fieldset>}
-        {n.type === 'part' && <fieldset><legend>What happens to it</legend><div className="chips">{statuses.map((s) => <button key={s.id} className={`s-${s.id}`} aria-pressed={n.data.status === s.id} onClick={() => S.patch(n.id, { status: n.data.status === s.id ? undefined : (s.id as Status) })}>{s.name}</button>)}</div></fieldset>}
+        {n.type === 'part' && <fieldset><legend>What happens to it</legend><div className="chips">{statuses.map((s) => <button key={s.id} data-status={s.id} className={`s-${s.id}`} aria-pressed={n.data.status === s.id} onClick={() => S.patch(n.id, { status: n.data.status === s.id ? undefined : (s.id as Status) })}>{s.name}</button>)}</div></fieldset>}
         {n.type === 'part' && <fieldset><legend>Importance</legend><div className="chips level">{levels.map((l) => <button key={l.id} data-level={l.id} aria-pressed={levelOf(n.data) === l.id} onClick={() => S.patch(n.id, { level: l.id })}>{l.name}</button>)}</div></fieldset>}
         {n.type === 'part' && <><label htmlFor="d-pattern">Design pattern</label>
           <select id="d-pattern" value={n.data.pattern ?? ''} onChange={(e) => S.patch(n.id, { pattern: e.target.value || undefined })}>
@@ -130,7 +132,7 @@ function Details() {
       {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
       {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
       <div className="send"><span>A new project</span><button onClick={() => { const to = S.addProject(); give(to, false) }}>Move</button><button onClick={() => { const to = S.addProject(); give(to, true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(o.id, false)}>Move</button><button onClick={() => give(o.id, true)}>Copy</button></div>)}</>}
-      <div className="row">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" onClick={() => S.remove(ids, [])}>Remove</button></div>
+      <div className="row">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" data-do="remove" onClick={() => S.remove(ids, [])}>Remove</button></div>
     </aside>
   )
 }
@@ -141,14 +143,14 @@ function Versions({ close }: { close(): void }) {
   const { versions, looking } = useDisk(), [label, setLabel] = useState(''), D = useDisk.getState()
   const shut = () => { if (looking) void D.look().catch(oops); close() }
   const row = (v: Version) => (
-    <li key={v.id}><button aria-pressed={looking?.id === v.id} onClick={() => void D.look(v).then(fit).catch(oops)}><b>{v.label}</b><small>{when(v.time)} · {v.by === 'Claude' ? 'Claude' : 'you'} · {v.parts} components</small></button></li>
+    <li key={v.id}><button data-version={v.label} aria-pressed={looking?.id === v.id} onClick={() => void D.look(v).then(fit).catch(oops)}><b>{v.label}</b><small>{when(v.time)} · {v.by === 'Claude' ? 'Claude' : 'you'} · {v.parts} components</small></button></li>
   )
   return (
     <aside className="details versions" aria-label="Versions">
       <div className="row head"><h2>Versions</h2><button onClick={shut}>Close</button></div>
       <p>Your work saves by itself. An older state is kept every few minutes, and whenever you save a version.</p>
       <form className="row" onSubmit={(e) => { e.preventDefault(); void D.keep(label).then(() => { setLabel(''); useBoard.getState().say('Version saved') }).catch(oops) }}>
-        <input id="version-name" aria-label="Name for this version" placeholder="Name this version" value={label} onChange={(e) => setLabel(e.target.value)} disabled={!!looking} /><button className="solid" disabled={!!looking}>Save version</button>
+        <input id="version-name" aria-label="Name for this version" placeholder="Name this version" value={label} onChange={(e) => setLabel(e.target.value)} disabled={!!looking} /><button className="solid" data-do="keep" disabled={!!looking}>Save version</button>
       </form>
       {versions.length ? <ul className="timeline">{versions.map(row)}</ul> : <p>No older versions yet.</p>}
     </aside>
@@ -170,13 +172,13 @@ function Files({ ask }: { ask(title: string, value: string, go: (v: string) => P
       <summary data-do="files">{D.name ?? 'Boards'}</summary>
       <div className="sheet">
         <h3>Your boards</h3>
-        <ul>{D.files.map((f) => <li key={f.name}><button aria-current={f.name === D.name} onClick={() => run(async () => { await D.open(f.name); await fit() })}><b>{f.name}</b><small>{when(f.modified)}</small></button>
+        <ul>{D.files.map((f) => <li key={f.name}><button data-board={f.name} aria-current={f.name === D.name} onClick={() => run(async () => { await D.open(f.name); await fit() })}><b>{f.name}</b><small>{when(f.modified)}</small></button>
           {f.name !== D.name && <span><button data-do="apart" aria-label={`Open ${f.name} in another window`} title="Open in another window" onClick={() => run(() => openApart([f.name]))}><svg viewBox="0 0 20 20"><path d="M8 4H4v12h12v-4M11 3h6v6M17 3l-8 8" /></svg></button>
             {!shows.includes(f.name) && shows.length < 4 && <button data-do="beside" aria-label={`Show ${f.name} beside this board`} title="Show beside this board" onClick={() => run(async () => { await D.flush(); go([...(framed ? shows : [D.name!]), f.name]) })}><svg viewBox="0 0 20 20"><rect x="2" y="4" width="16" height="12" rx="2" /><path d="M10 4v12" /></svg></button>}</span>}
         </li>)}</ul>
         {framed && <button data-do="alone" onClick={() => run(async () => { await D.flush(); go([D.name!]) })}>Show only this board</button>}
         <hr />
-        <h3>Claude works on this board from</h3>
+        <h3 data-tour="folders">Claude works on this board from</h3>
         {mine.map((f) => <div className="folder" key={f.folder}><code>{f.folder}</code><button aria-label={`Stop Claude in ${f.folder} from using this board`} onClick={() => void unpair(f)}>Remove</button></div>)}
         {!mine.length && <p>No folder yet. Start Claude in a project folder and mention the board. It asks which board belongs there.</p>}
         <hr />
@@ -188,6 +190,7 @@ function Files({ ask }: { ask(title: string, value: string, go: (v: string) => P
         <hr />
         <button onClick={() => run(() => ask('Rename this board', D.name ?? '', (v) => D.rename(v)))}>Rename</button>
         <button className="danger" onClick={() => run(async () => { const n = D.name!; if (confirm(`Move “${n}” and its versions to the .trash folder?`)) { await D.remove(n); await fit() } })}>Delete</button>
+        <button data-do="tours" onClick={() => run(showTours)}>Guided tours</button>
         <button data-do="check-updates" onClick={() => run(() => look(true))}>Check for updates{version && <small> Version {version}</small>}</button>
         <p>Files stay on this computer:<br /><code>{D.folder}</code></p>
         <input ref={pick} hidden type="file" accept=".json" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) run(async () => {
@@ -396,7 +399,7 @@ export function App() {
   return (
     <div className="app">
       <header>
-        <button className="icon" aria-label="Show or hide components" aria-pressed={shelf} onClick={() => setShelf(!shelf)}><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2" /><path d="M8 3v14" /></svg></button>
+        <button className="icon" data-tour="shelf" aria-label="Show or hide components" aria-pressed={shelf} onClick={() => setShelf(!shelf)}><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2" /><path d="M8 3v14" /></svg></button>
         <Files ask={(title, value, go) => setAsk({ title, value, go })} />
         <span className={`saved ${disk.state}`} title={disk.problem}>{disk.looking ? 'Old version' : disk.state === 'saved' ? 'Saved' : disk.state === 'saving' ? 'Saving' : 'Not saved'}</span>
         <UpdateButton />
@@ -406,7 +409,7 @@ export function App() {
           <button data-do="add-project" disabled={readOnly} onClick={() => { S.addProject(); void fit() }}>+ Project</button>
         </nav>
         <Find />
-        <fieldset className="mode"><legend>View</legend>
+        <fieldset className="mode" data-tour="views"><legend>View</legend>
           <button data-view="flow" aria-pressed={view === 'flow'} title="What comes before what, from left to right" onClick={() => { S.setView('flow'); void fit() }}>Flow</button>
           <button data-view="services" aria-pressed={view === 'services'} title="Everything that does work: what starts it, what it does and what it touches" onClick={() => S.setView('services')}>Services</button>
           <button data-view="boxes" aria-pressed={view === 'boxes'} title="Where each part runs. Drag parts to arrange them." onClick={() => { S.setView('boxes'); void fit() }}>Boxes</button>
@@ -414,6 +417,7 @@ export function App() {
         <button className="icon" data-do="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length || readOnly} onClick={S.undo}><svg viewBox="0 0 20 20"><path d="M7 4L3 8l4 4M3 8h9a5 5 0 0 1 0 9H8" /></svg></button>
         <button className="icon" data-do="redo" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length || readOnly} onClick={S.redo}><svg viewBox="0 0 20 20"><path d="M13 4l4 4-4 4M17 8H8a5 5 0 0 0 0 9h4" /></svg></button>
         <button data-do="versions" aria-pressed={history} onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(!history); void disk.loadVersions().catch(oops) }}>Versions</button>
+        <button className="icon" data-do="tours" aria-label="Guided tours" title="Guided tours: learn by doing, on a practice board" onClick={showTours}><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" /><path d="M7.600 7.700a2.400 2.400 0 1 1 3.400 2.200c-.7.35-1 .8-1 1.600M10 14.200v.1" /></svg></button>
       </header>
       {view !== 'services' && <Toolbar />}
       <div className="body">
@@ -455,7 +459,7 @@ export function App() {
           </ReactFlow>
           {view === 'services' && <Services />}
           {!nodes.length && disk.name && <div className="blank"><h1>This board is empty</h1><p>Add a project, then drag components into it.</p><button className="solid" onClick={() => { S.addProject(); void fit() }}>Add a project</button><button onClick={() => setPicking(true)}>Start from a library</button></div>}
-          {disk.looking && <div className="old" role="status"><span>You are looking at <b>{disk.looking.label}</b>, {when(disk.looking.time)}</span><button onClick={() => void disk.look().then(fit).catch(oops)}>Back to now</button><button className="solid" onClick={() => void disk.restore(disk.looking!.id).then((l) => S.say(`Went back to ${l}. The newer state is kept in the list.`)).catch(oops)}>Go back to this version</button></div>}
+          {disk.looking && <div className="old" role="status"><span>You are looking at <b>{disk.looking.label}</b>, {when(disk.looking.time)}</span><button onClick={() => void disk.look().then(fit).catch(oops)}>Back to now</button><button className="solid" data-do="go-back" onClick={() => void disk.restore(disk.looking!.id).then((l) => S.say(`Went back to ${l}. The newer state is kept in the list.`)).catch(oops)}>Go back to this version</button></div>}
           {disk.state === 'failed' && <div className="old warn" role="alert">{disk.problem}</div>}
           <Toast />
         </main>
@@ -467,6 +471,7 @@ export function App() {
         if (useBoard.getState().view === 'services') S.setView('flow')
         setTimeout(() => { const n = shown().nodes.find((m) => m.type === 'project' && m.selected); if (n) zoomTo(n) }, 150)
       }} />}
+      <Tours />
       <UpdateNotice />
       <UpdateDialog />
       <Held />

@@ -11,6 +11,7 @@ import { useDisk, windowId } from './disk'
 import { example } from './example'
 import { picture } from './picture'
 import { meet } from './updates'
+import { practising } from './practice/boundary'
 
 export const stage: { flow?: ReactFlowInstance<BNode, BEdge> } = {}
 type Cursor = { on: boolean; x: number; y: number; name: string; doing: string; says?: string; press: boolean; carry?: string; stopped: boolean }
@@ -302,6 +303,8 @@ async function run(m: { id: string; cmd: string; args: any; board?: string; by: 
 }
 
 export function listen() {
+  // Claude works on real boards only.
+  if (practising) return
   const ws = new WebSocket(`ws://${location.host}/ws?role=app&window=${windowId}`)
   let line = Promise.resolve()
   const board = () => { if (ws.readyState === 1) ws.send(JSON.stringify({ event: 'board', name: useDisk.getState().name })) }, off = useDisk.subscribe((s, p) => { if (s.name !== p.name) board() })
