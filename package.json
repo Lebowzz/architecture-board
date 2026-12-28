@@ -1,13 +1,14 @@
 {
   "name": "architecture-board",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "start": "node server/index.mjs --open",
+    "start:test": "node server/test-version.mjs --open",
     "build": "tsc --noEmit && vite build",
     "prepare": "npm run build",
-    "test": "npm run build && node tests/board.test.mjs && node mcp/test.mjs"
+    "test": "npm run build && node tests/board.test.mjs && node tests/update.test.mjs && node mcp/test.mjs"
   },
   "dependencies": {
     "@dagrejs/dagre": "3.1.5",

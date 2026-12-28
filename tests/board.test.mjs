@@ -17,7 +17,7 @@ const browser = await launch()
 
 async function world(job, view = 'boxes') {
   const home = await mkdtemp(path.join(os.tmpdir(), 'archboard-'))
-  const env = { ...process.env, ARCHBOARD_HOME: home, ARCHBOARD_PORT: '0', ARCHBOARD_AUTO_MS: '1500' }
+  const env = { ...process.env, ARCHBOARD_HOME: home, ARCHBOARD_PORT: '0', ARCHBOARD_AUTO_MS: '1500', ARCHBOARD_UPDATES: 'off' }
   const server = spawn(process.execPath, [path.join(root, 'server/index.mjs')], { env, stdio: ['ignore', 'pipe', 'inherit'] })
   const url = await new Promise((ok, no) => { server.stdout.on('data', (d) => { const m = /http:\/\/127\.0\.0\.1:\d+/.exec(d); if (m) ok(m[0]) }); server.on('exit', () => no(new Error('server stopped'))) })
   const context = await browser.newContext({ viewport: { width: 1500, height: 950 } }), page = await context.newPage(), errors = []

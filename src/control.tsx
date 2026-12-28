@@ -9,6 +9,7 @@ import { readStages } from './steps'
 import { useDisk, windowId } from './disk'
 import { example } from './example'
 import { picture } from './picture'
+import { meet } from './updates'
 
 export const stage: { flow?: ReactFlowInstance<BNode, BEdge> } = {}
 type Cursor = { on: boolean; x: number; y: number; name: string; doing: string; says?: string; press: boolean; carry?: string; stopped: boolean }
@@ -262,7 +263,8 @@ export function listen() {
   ws.onopen = () => { if (document.hasFocus()) ws.send('{"event":"focus"}'); void useDisk.getState().flush().catch(() => {}) }
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data)
-    if (m.event === 'changed') {
+    if (m.event === 'hello') void meet(m.build)
+    else if (m.event === 'changed') {
       // Another window saved this same board. If nothing is waiting here, just show the new state.
       const d = useDisk.getState()
       if (m.name.toLowerCase() === d.name?.toLowerCase() && d.state === 'saved' && !d.looking) void d.open(d.name!)

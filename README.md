@@ -2,7 +2,7 @@
 
 A drag-and-drop board for software architecture. Put several projects side by side, drag components from one to another, and see what connects to what.
 
-It is a local program, like Blender: you install it, and your files stay on your computer. No account, no cloud, no tracking. Your boards are never part of this repository.
+It is a local program, like Blender: you install it, and your files stay on your computer. No account, no cloud, no tracking. It only contacts GitHub, to look for updates. Your boards are never part of this repository.
 
 ## Install
 
@@ -17,7 +17,14 @@ npm start
 
 On Windows you can double-click `Architecture board.cmd` instead of the last two lines.
 
-To update: `git pull`, then `npm ci`. Your boards are not touched.
+## Updates
+
+The app looks on GitHub for a newer version when a window opens, and every 6 hours after that. When there is one, **Update ready** appears at the top. Click it to see what changed and to install it. You can also look yourself: open the menu with your board's name and choose **Check for updates**.
+
+- Only what is on the `main` branch counts.
+- Your boards are not touched. If an update fails, the version you had comes back.
+- It uses git and the GitHub sign-in on your computer. Nothing about you or your boards is sent.
+- To switch this off, set `ARCHBOARD_UPDATES=off`. You can then update with `git pull` and `npm ci`.
 
 ## Use
 
@@ -53,6 +60,19 @@ Boards are saved in `ArchitectureBoard` in your user folder (set `ARCHBOARD_HOME
 The [MCP server](mcp/README.md) lets Claude read and change the open board while you watch its cursor. You can press Stop at any time. What Claude reads becomes part of your conversation with Claude.
 
 ## For developers
+
+New work goes on the `sit` branch and is tested there. It is merged into `main` when it is approved, and everyone's app then offers it as an update. Raise `version` in `package.json` with each release.
+
+Keep `sit` in its own folder, so the copy you use stays on `main`:
+
+```
+git worktree add ../architecture-board-sit sit
+cd ../architecture-board-sit
+npm ci
+npm run start:test
+```
+
+`start:test` uses its own boards folder (`ArchitectureBoard-test`) and port, and shows **Test version** at the top.
 
 - `src/`: the app (React, React Flow). Component shapes are in `src/kinds.tsx`.
 - `server/`: the local server, which keeps the files. It only listens on this computer.

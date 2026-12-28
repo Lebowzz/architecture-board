@@ -7,6 +7,7 @@ import { Box, Link, Part, Steps } from './canvas'
 import { ClaudeCursor, fit, listen, stage } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
+import { UpdateButton, UpdateDialog, look, useUpdates } from './updates'
 import { levelOf, opened, shown } from './flow'
 import { PatternIcon, patternOf, patterns } from './patterns'
 
@@ -125,6 +126,7 @@ function Versions({ close }: { close(): void }) {
 
 // ---- Files
 function Files({ ask }: { ask(title: string, value: string, go: (v: string) => Promise<void>): void }) {
+  const version = useUpdates((s) => s.info?.version)
   const D = useDisk(), box = useRef<HTMLDetailsElement>(null), pick = useRef<HTMLInputElement>(null)
   const run = (job: () => unknown) => { box.current!.open = false; Promise.resolve().then(job).catch(oops) }
   useEffect(() => { const f = (e: PointerEvent) => { if (box.current && !box.current.contains(e.target as Node)) box.current.open = false }; addEventListener('pointerdown', f, true); return () => removeEventListener('pointerdown', f, true) }, [])
@@ -145,6 +147,7 @@ function Files({ ask }: { ask(title: string, value: string, go: (v: string) => P
         <hr />
         <button onClick={() => run(() => ask('Rename this board', D.name ?? '', (v) => D.rename(v)))}>Rename</button>
         <button className="danger" onClick={() => run(async () => { const n = D.name!; if (confirm(`Move “${n}” and its versions to the .trash folder?`)) { await D.remove(n); await fit() } })}>Delete</button>
+        <button data-do="check-updates" onClick={() => run(() => look(true))}>Check for updates{version && <small> Version {version}</small>}</button>
         <p>Files stay on this computer:<br /><code>{D.folder}</code></p>
         <input ref={pick} hidden type="file" accept=".json" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) run(async () => {
           const raw = JSON.parse(await file.text().then((t) => t || '{}')), b = parseBoard(JSON.stringify(raw.board ?? raw))
@@ -253,6 +256,7 @@ export function App() {
         <button className="icon" aria-label="Show or hide components" aria-pressed={shelf} onClick={() => setShelf(!shelf)}><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2" /><path d="M8 3v14" /></svg></button>
         <Files ask={(title, value, go) => setAsk({ title, value, go })} />
         <span className={`saved ${disk.state}`} title={disk.problem}>{disk.looking ? 'Old version' : disk.state === 'saved' ? 'Saved' : disk.state === 'saving' ? 'Saving' : 'Not saved'}</span>
+        <UpdateButton />
         <nav aria-label="Projects">
           <button onClick={() => void fit()}>All</button>
           {projects.map((p) => <button key={p.id} onClick={() => zoomTo(p)}><i style={{ background: p.data.color }} />{p.data.label}</button>)}
@@ -306,6 +310,7 @@ export function App() {
         {history ? <Versions close={() => setHistory(false)} /> : !readOnly && <Details />}
       </div>
       {ask && <Ask q={ask} done={() => setAsk(undefined)} />}
+      <UpdateDialog />
       <ClaudeCursor />
     </div>
   )

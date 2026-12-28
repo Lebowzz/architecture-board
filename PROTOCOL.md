@@ -16,6 +16,8 @@ Claude --stdio--> mcp/index.mjs --WebSocket--> server/index.mjs --WebSocket--> t
 - Start: `node server/index.mjs` (add `--open` to open an app window too). It picks another port if 4777 is taken. If a server already runs for the same data folder, it does not start a second one: with `--open` it opens a window on the running one, then exits.
 - Open a window on a running server: `POST /api/open-window` with header `x-token: <token>`.
 
+- Updates: `GET /api/update` says whether `main` on GitHub is newer (`/api/update/now` skips the 10-minute memory). `POST /api/update` installs it and starts the server again on the same port. On connecting, each window gets `{ "event": "hello", "build" }`, and loads again when the build has changed.
+
 ## Controller socket
 
 `ws://127.0.0.1:<port>/ws?role=controller&token=<token>&name=Claude`

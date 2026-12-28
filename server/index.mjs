@@ -3,11 +3,12 @@
 import http from 'node:http'
 import path from 'node:path'
 import { existsSync, promises as fs } from 'node:fs'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import * as files from './files.mjs'
+import * as updates from './updates.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const dist = path.join(root, 'dist')
@@ -27,6 +28,8 @@ if (old) {
 }
 if (!existsSync(path.join(dist, 'index.html'))) { console.error('The app is not built yet. Run: npm run build'); process.exit(1) }
 
+/** Changes whenever the app is built again with other content. */
+const buildId = async () => createHash('sha256').update(await fs.readFile(path.join(dist, 'index.html'))).digest('hex').slice(0, 16)
 const token = randomBytes(24).toString('hex')
 let port = Number(process.env.ARCHBOARD_PORT ?? 4777)
 const tokenOk = (t) => typeof t === 'string' && t.length === token.length && timingSafeEqual(Buffer.from(t), Buffer.from(token))
@@ -59,6 +62,8 @@ async function api(req, parts) {
   const [area, rawName, sub, id, act] = parts, m = req.method
   if (area === 'health' && m === 'GET') return { app: 'architecture-board', version, windows: windows.length, pid: process.pid }
   if (area === 'open-window' && m === 'POST') { if (!tokenOk(req.headers['x-token'])) throw new files.Problem(403, 'Not allowed.'); openWindow(); return {} }
+  if (area === 'update' && m === 'GET') return updates.check(rawName === 'now')
+  if (area === 'update' && m === 'POST') { await body(req); await updates.install(); setTimeout(restart, 300); return { restarting: true } }
   if (area !== 'files') throw new files.Problem(404, 'Not found.')
   if (!rawName) {
     if (m === 'GET') return { folder: files.home, files: await files.list() }
@@ -116,6 +121,7 @@ server.on('upgrade', (req, socket, head) => {
 function appWindow(ws, id) {
   ws.id = id
   windows.unshift(ws)
+  void buildId().then((build) => ws.send(JSON.stringify({ event: 'hello', build }))).catch(() => {})
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw) } catch { return }
     if (m.event === 'focus') windows = [ws, ...windows.filter((w) => w !== ws)]
@@ -161,6 +167,17 @@ const stop = async () => {
   clearInterval(beat)
   const now = await fs.readFile(infoFile, 'utf8').then(JSON.parse).catch(() => null)
   if (now?.pid === process.pid) await fs.rm(infoFile, { force: true })
+  process.exit(0)
+}
+/** Starts the new version on the same address, so open windows find it again. */
+async function restart() {
+  clearInterval(beat)
+  wss.clients.forEach((c) => c.terminate())
+  const closed = new Promise((r) => server.close(r))
+  server.closeAllConnections()
+  await closed
+  await fs.rm(infoFile, { force: true })
+  spawn(process.execPath, [path.join(root, 'server/index.mjs')], { cwd: root, env: { ...process.env, ARCHBOARD_PORT: String(port) }, detached: true, stdio: 'ignore', windowsHide: true }).unref()
   process.exit(0)
 }
 process.on('SIGINT', stop); process.on('SIGTERM', stop)
