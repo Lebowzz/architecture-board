@@ -183,6 +183,9 @@ const tests = {
     const left = page.frameLocator('iframe').nth(0), right = page.frameLocator('iframe').nth(1); await left.locator('.part').first().waitFor(); await right.locator('.part').first().waitFor(); await page.waitForTimeout(900)
     assert.equal(await page.title(), 'Example + Shop next – Architecture board'); assert.equal(await left.locator('.react-flow__node-project').count(), 2); assert.equal(await right.locator('.react-flow__node-project').count(), 1)
     if (process.env.SHOTS) { await right.locator('[data-do="files"]').click(); await page.screenshot({ path: process.env.SHOTS }); await right.locator('[data-do="files"]').click() }
+    // The label with the number of steps stays a small label.
+    const label = await right.locator('.inside').first().boundingBox(), its = await right.locator('.react-flow__node-part', { has: page.locator('.inside') }).first().boundingBox(); assert.ok(label.height < its.height * 0.5 && label.width < its.width * 0.8, 'label stays small')
+    const versions = await right.getByRole('button', { name: 'Versions' }).boundingBox(); assert.ok(versions.x + versions.width <= 1500, 'the header fits')
     // One session for both, each command in the right half.
     const c = await claude(env, 'both', ['Example', 'Shop next']); try { const r = await c.callTool({ name: 'add_project', arguments: { name: 'Third', board: 'Shop next' } }); assert.ok(!r.isError, r.content[0].text) } finally { await c.close() }
     assert.equal(await right.locator('.react-flow__node-project').count(), 2); assert.equal(await left.locator('.react-flow__node-project').count(), 2)

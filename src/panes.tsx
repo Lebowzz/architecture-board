@@ -25,5 +25,5 @@ export const tab = (names: string[]) => window.open(query(names))
 export function Beside() {
   const [names] = useState(() => asked())
   useEffect(() => { document.title = titled(names) }, [names])
-  return <div className="beside">{names.map((n, i) => <iframe key={n} name={`pane-${i}`} title={n} src={query([n])} allow="clipboard-read; clipboard-write" />)}</div>
+  return <div className="panes">{names.map((n, i) => <iframe key={n} name={`pane-${i}`} title={n} src={query([n])} allow="clipboard-read; clipboard-write" />)}</div>
 }
