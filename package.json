@@ -8,7 +8,7 @@
     "start:test": "node server/test-version.mjs --open",
     "build": "tsc --noEmit && vite build",
     "prepare": "npm run build",
-    "test": "npm run build && node tests/board.test.mjs && node tests/update.test.mjs && node mcp/test.mjs"
+    "test": "npm run build && node tests/board.test.mjs && node tests/tours.test.mjs && node tests/update.test.mjs && node mcp/test.mjs"
   },
   "dependencies": {
     "@dagrejs/dagre": "3.1.5",

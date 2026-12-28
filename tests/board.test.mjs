@@ -22,7 +22,7 @@ async function world(job, view = 'boxes') {
   const server = spawn(process.execPath, [path.join(root, 'server/index.mjs')], { env, stdio: ['ignore', 'pipe', 'inherit'] })
   const url = await new Promise((ok, no) => { server.stdout.on('data', (d) => { const m = /http:\/\/127\.0\.0\.1:\d+/.exec(d); if (m) ok(m[0]) }); server.on('exit', () => no(new Error('server stopped'))) })
   const context = await browser.newContext({ viewport: { width: 1500, height: 950 } }), page = await context.newPage(), errors = []
-  await context.addInitScript((v) => { if (!localStorage.getItem('view')) localStorage.setItem('view', v) }, view)
+  await context.addInitScript((v) => { if (!localStorage.getItem('view')) localStorage.setItem('view', v); localStorage.setItem('tours', '{"offer":"done"}') }, view)
   page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && !m.text().includes('400 (Bad Request)') && errors.push(m.text()))
   try {
     await page.goto(url)

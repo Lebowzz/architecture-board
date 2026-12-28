@@ -1,6 +1,7 @@
 import { toPng } from 'html-to-image'
 import { opened, shown } from './flow'
 import { abs, size, useBoard } from './store'
+import { NOT_HERE, practising } from './practice/boundary'
 
 /** A picture of the whole board, or of one project, whatever is on screen right now. */
 export async function picture(projectId?: string, max = 3200) {
@@ -23,4 +24,4 @@ export async function picture(projectId?: string, max = 3200) {
     return { url, width, height }
   } finally { shell.classList.remove('shooting') }
 }
-export function download(url: string, name: string) { const a = document.createElement('a'); a.href = url; a.download = name; a.click() }
+export function download(url: string, name: string) { if (practising) throw new Error(NOT_HERE); const a = document.createElement('a'); a.href = url; a.download = name; a.click() }

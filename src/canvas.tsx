@@ -84,7 +84,7 @@ export const Steps = memo(({ id, data }: NodeProps<BNode>) => {
   const lit = (w: { part?: string; step?: string }) => !!w.part && (step ? w.step === step : chosen === w.part), quiet = step || chosen
   return (
     <div className="steps" style={{ width: p.w, height: p.h }}>
-      <header><b>{data.label}</b><span>{data.detail ? `${data.detail}. ` : ''}Click a step to see what it does.</span><button onClick={(e) => { e.stopPropagation(); S.setOpen() }}>{listed ? 'Back to services' : 'Close'}</button></header>
+      <header><b>{data.label}</b><span>{data.detail ? `${data.detail}. ` : ''}Click a step to see what it does.</span><button data-do="close-steps" onClick={(e) => { e.stopPropagation(); S.setOpen() }}>{listed ? 'Back to services' : 'Close'}</button></header>
       {p.rows.map((r, i) => <div key={i} className={`stagebox ${r.loop ? 'loop' : ''}`} style={{ left: r.x, top: r.y, width: r.w, height: r.h }}><b>{i + 1}. {r.name}</b></div>)}
       <svg width={p.w} height={p.h} aria-hidden="true">{p.wires.map((w, i) => <g key={i} className={`wire ${w.part ? `out c-${cat(w.part)}` : ''} ${w.loop ? 'again' : ''} ${lit(w) ? 'lit' : quiet && w.part ? 'quiet' : ''}`}><path d={w.d} />{lit(w) && <path className="stream" d={w.d} />}<path className="end" d="M0 0L-10 -5L-10 5Z" transform={`translate(${w.tip.x} ${w.tip.y}) rotate(${w.tip.turn})`} /></g>)}</svg>
       {p.wires.map((w, i) => w.label && <span key={i} className="linklabel" style={{ transform: `translate(-50%,-50%) translate(${w.label.x}px,${w.label.y}px)` }}>{w.label.text}</span>)}

@@ -2,8 +2,10 @@
 import { structure } from './structure'
 import { remap } from './carry'
 import { abs, boardText, boxAt, colors, freeSpot, isBox, make, parseBoard, projectOf, settle, size, top, uid, withInside, type BNode, type Board } from './store'
+import { practising } from './practice/boundary'
 
-export const CLIP = 'application/x-architecture-board'
+/** Practice has its own kind, so nothing from it can be pasted into a real board, or the other way round. */
+export const CLIP = `application/x-architecture-board${practising ? '-practice' : ''}`
 /** `nodes` also holds the areas and project around what was copied, to know where it came from. */
 export type Clip = Board & { tops: string[]; home?: string }
 

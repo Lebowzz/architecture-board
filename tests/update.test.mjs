@@ -27,6 +27,7 @@ try {
   const api = async (p) => (await fetch(`${url}/api/${p}`)).json()
   browser = await launch()
   const context = await browser.newContext({ viewport: { width: 1500, height: 900 } }), page = await context.newPage(), other = await context.newPage()
+  await context.addInitScript(() => localStorage.setItem('tours', '{"offer":"done"}'))
   for (const p of [page, other]) { await p.goto(url); await p.locator('.part').first().waitFor() }
   const look = async () => { await page.locator('[data-do="files"]').click(); await page.locator('[data-do="check-updates"]').click() }
 
