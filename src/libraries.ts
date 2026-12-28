@@ -172,6 +172,40 @@ export const libraries: Library[] = [
       },
     },
   },
+  {
+    id: 'microsoft-agent-framework', name: 'Microsoft Agent Framework', color: '#7c5a00', docs: 'https://learn.microsoft.com/en-us/agent-framework/overview/',
+    what: 'Agents in a workflow of executors, for Python and .NET, with checkpoints',
+    plan: {
+      bands: [
+        { id: 'people', kind: 'zone', label: 'People', rows: [[['user', 'person', 'User', 'Asks and approves'], ['page', 'webapp', 'Your app', 'Web page, Teams or other']]] },
+        { id: 'app', kind: 'host', label: 'Agent host', rows: [
+          [['server', 'api', 'Agent endpoint', 'Responses API, for example', undefined, 'Host it yourself, or let Microsoft run it as a Foundry Hosted Agent. Foundry then looks after the containers, scaling, sessions and an Entra identity for each agent.'], ['flow', 'workflow', 'Workflow', 'Executors and edges', undefined, 'Use a workflow when the steps are known, and an agent alone when the task is open. Ready-made patterns: sequential, concurrent, handoff, group chat and Magentic.'], ['code', 'function', 'Code executors', 'Your own logic']],
+          [['agent', 'agent', 'Agent', 'Also works as an executor'], ['middleware', 'rule', 'Middleware', 'Around runs, tools, model', undefined, 'Three kinds: around the whole agent run, around each function call, and around each model call.'], ['context', 'function', 'Context providers', 'History and memory', undefined, 'Add the chat history and other context before the model is called.']],
+          [['tools', 'tool', 'Function tools', 'Python or .NET functions'], null, null],
+        ] },
+        { id: 'mcpbox', kind: 'host', label: 'MCP server', rows: [[['mcp', 'mcp', 'MCP server', 'Tools from elsewhere, optional']]] },
+        { id: 'data', kind: 'cloud', label: 'Storage', rows: [[['session', 'db', 'Sessions and history', 'AgentSession, saved', undefined, 'In memory unless you connect a store or the model service keeps the history. Check who owns a session before you accept its id from a client.'], ['checks', 'db', 'Checkpoints', 'Workflow progress', undefined, 'Saved after each round of executors (a superstep). In Python: in memory, in files or in Azure Cosmos DB.']]] },
+        { id: 'out', kind: 'zone', label: 'Outside services', rows: [
+          [['model', 'model', 'Chat model', 'Foundry, OpenAI, Anthropic'], ['identity', 'identity', 'Microsoft Entra ID', 'Signs in to Azure services', undefined, 'In production, use a specific credential such as a managed identity instead of DefaultAzureCredential.'], ['systems', 'external', 'Your systems', 'What the tools call']],
+          [['trace', 'monitor', 'OpenTelemetry', 'Azure Monitor, for example'], null, null],
+        ] },
+      ],
+      links: [['user', 'page', 'asks'], ['page', 'server', 'sends'], ['server', 'flow', 'runs'], ['server', 'session', 'keeps the session'], ['server', 'identity', 'signs in', 'dashed'], ['flow', 'code', 'runs'], ['flow', 'agent', 'runs'], ['flow', 'checks', 'saves each round'], ['agent', 'middleware', 'goes through'], ['agent', 'context', 'gets context'], ['context', 'session', 'reads and writes'], ['agent', 'model', 'thinks with'], ['agent', 'tools', 'calls'], ['agent', 'mcp', 'calls'], ['tools', 'systems'], ['mcp', 'systems'], ['flow', 'trace', 'traces', 'dashed']],
+      patterns: { server: 'facade', flow: 'orchestrator', middleware: 'policy', mcp: 'adapter' }, main: ['flow', 'agent'],
+      steps: {
+        flow: [
+          { name: 'Start', steps: [step('in', 'trigger', 'Start executor', 'Receives the message'), step('prep', 'action', 'Prepare', 'A code executor', { uses: [use('code', 'runs')] })] },
+          { name: 'Do the work', loop: 'until it is approved', steps: [step('ask', 'ai', 'Agent executor', undefined, { uses: [use('agent', 'runs')] }), step('save', 'data', 'End of the round', 'A checkpoint is saved', { uses: [use('checks', 'saves')] }), step('route', 'decision', 'Conditional edge', 'Does a person need to look?', { next: [to('person', 'yes'), to('out', 'no')] }), step('person', 'message', 'Ask a person', 'The workflow waits for the reply', { next: [to('out', 'approved'), to('ask', 'change it')] })] },
+          { name: 'Finish', steps: [step('out', 'end', 'Workflow output')] },
+        ],
+        agent: [
+          { name: 'Start', steps: [step('run', 'trigger', 'run()', 'With an AgentSession'), step('mw', 'action', 'Agent middleware', undefined, { uses: [use('middleware')] }), step('ctx', 'data', 'Add the context', 'History and memory', { uses: [use('context', 'gets')] })] },
+          { name: 'Think and act', loop: 'until no more tool calls', steps: [step('think', 'ai', 'Call the model', undefined, { uses: [use('model', 'thinks with')] }), step('more', 'decision', 'Any tool calls?', undefined, { next: [to('call', 'yes'), to('answer', 'no')] }), step('call', 'action', 'Run the tools', undefined, { uses: [use('tools', 'calls'), use('mcp', 'calls')], next: [to('think')] })] },
+          { name: 'Finish', steps: [step('answer', 'end', 'Answer', 'And save the history', { uses: [use('context', 'saves')] })] },
+        ],
+      },
+    },
+  },
 ]
 
 /** The library as a board with one project on it. */

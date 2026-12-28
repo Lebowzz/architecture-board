@@ -242,7 +242,7 @@ const tests = {
     const got = await middle(page.locator('.react-flow__node.selected')); assert.ok(Math.hypot(got.x - to.x, got.y - to.y) < 36, 'at the pointer, or just beside a component that is exactly there'); await page.keyboard.press('Control+v'); await saved(page); f = await disk(); assert.equal(find(f, 'Order emails').filter((n) => projectOf(f, n) === 'Shop next').length, 2)
   })),
   'libraries: every one is complete, and can be added': () => world(async ({ page, disk }) => {
-    const open = () => page.locator('[data-do="libraries"]').click(); await open(); const ids = await page.locator('[data-library]').evaluateAll((l) => l.map((b) => b.dataset.library)); assert.ok(ids.length >= 6); await page.getByRole('button', { name: 'Cancel' }).click()
+    const open = () => page.locator('[data-do="libraries"]').click(); await open(); const ids = await page.locator('[data-library]').evaluateAll((l) => l.map((b) => b.dataset.library)); assert.ok(ids.length >= 7); await page.getByRole('button', { name: 'Cancel' }).click()
     // A component with a type that does not exist would quietly get another one.
     const known = new Set(await page.locator('.library [data-kind]').evaluateAll((l) => l.map((b) => b.dataset.kind))), source = await readFile(path.join(root, 'src/libraries.ts'), 'utf8')
     const kinds = source.split('\n').filter((l) => /rows:|^ {10,}\[\[/.test(l)).flatMap((l) => [...l.matchAll(/\['[a-z]+', '([a-z]+)', '/g)].map((m) => m[1])); assert.ok(kinds.length > 80); for (const k of kinds) assert.ok(known.has(k), `${k} is a type`)
