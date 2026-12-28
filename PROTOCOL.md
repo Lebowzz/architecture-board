@@ -41,6 +41,7 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 | `update_connection` | `id, label?, dashed?, flip?` | `{ id }` |
 | `remove` | `ids[]` (components, boxes or connections; a box takes its contents along) | `{ removed }` |
 | `focus` | `ids[]` (empty = whole board) | `{}` |
+| `set_view` | `view` (`flow` or `boxes`) | `{ view }` |
 | `say` | `text` (shown beside the cursor) | `{}` |
 | `undo`, `redo` | | `{ done: boolean }` |
 | `screenshot` | `project?` (id) | `{ png: "<base64>", width, height }` |

@@ -192,6 +192,7 @@ const commands = [
   ['update_connection', 'Change the label or line style of a connection, or reverse its direction with flip: true.', changes, { id: id.describe('Connection id'), label, dashed, flip: z.boolean().optional() }],
   ['remove', 'Delete components, boxes or connections. Deleting a box deletes everything inside it.', sets, { ids: z.array(id).min(1) }],
   ['focus', 'Move the user\'s view to these items, to show them what you are talking about. An empty list shows the whole board.', shows, { ids: z.array(id) }],
+  ['set_view', 'Switch what the user sees. flow shows each project as steps from left to right, worked out from the connections. boxes shows which area each component is in, where the user placed it. Nothing on the board changes.', shows, { view: z.enum(['flow', 'boxes']) }],
   ['say', 'Show a short message beside your cursor in the app. Use before a group of actions to tell the user what you are about to do.', shows, { text: z.string().min(1) }],
   ['undo', 'Undo the last change on the board. done is false when there was nothing to undo.', changes, {}],
   ['redo', 'Redo the change that was last undone. done is false when there was nothing to redo.', changes, {}],

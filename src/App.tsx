@@ -7,9 +7,17 @@ import { Box, Link, Part } from './canvas'
 import { ClaudeCursor, fit, listen, stage } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
+import { shown } from './flow'
 
 const nodeTypes = { part: Part, area: Box, project: Box }, edgeTypes = { link: Link }
 const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'That did not work.')
+
+/** Adds something at a point. In the Flow view the point only says which project. */
+function place(kind: string, at: { x: number; y: number }, area: boolean) {
+  const S = useBoard.getState()
+  if (S.view === 'flow') S.addInto(boxAt(shown().nodes, at)?.id, kind, area)
+  else S.add(kind, at, area)
+}
 
 // ---- Left: everything you can add
 function Library() {
@@ -18,7 +26,7 @@ function Library() {
   const start = (e: DragEvent, kind: string, area: boolean) => { e.dataTransfer.setData('application/x-board', JSON.stringify({ kind, area })); e.dataTransfer.effectAllowed = 'copy' }
   const put = (kind: string, area: boolean) => {
     const r = document.querySelector('.react-flow')!.getBoundingClientRect()
-    useBoard.getState().add(kind, flow.screenToFlowPosition({ x: r.x + r.width / 2, y: r.y + r.height / 2 }), area)
+    place(kind, flow.screenToFlowPosition({ x: r.x + r.width / 2, y: r.y + r.height / 2 }), area)
   }
   const item = (id: string, name: string, hint: string, area: boolean, art: ReactNode) => (
     <button key={id} className="item" draggable data-kind={id} data-area={area} title={hint} onDragStart={(e) => start(e, id, area)} onClick={() => put(id, area)}>{art}<span>{name}</span></button>
@@ -55,7 +63,8 @@ function Details() {
   if (!picked.length) return null
   const home = new Set(picked.map((p) => projectOf(nodes, p.id)?.id)), others = nodes.filter((m) => m.type === 'project' && !(home.size === 1 && home.has(m.id)))
   const ids = picked.map((p) => p.id), movable = picked.every((p) => p.type !== 'project')
-  const links = n ? edges.filter((e) => e.source === n.id || e.target === n.id) : []
+  const before = n ? edges.filter((e) => e.target === n.id) : [], after = n ? edges.filter((e) => e.source === n.id) : []
+  const steps = (title: string, list: BEdge[], end: 'source' | 'target') => list.length > 0 && <><h3>{title}</h3><ul className="links">{list.map((e) => <li key={e.id}><button onClick={() => S.select([e[end]])}><b>{name(e[end])}</b>{e.data?.label ? `: ${e.data.label}` : ''}</button></li>)}</ul></>
   return (
     <aside className="details" aria-label="Details">
       {n ? <>
@@ -69,7 +78,7 @@ function Details() {
         {n.type === 'project' && <fieldset><legend>Color</legend><div className="swatches">{colors.map((c) => <button key={c} aria-label={`Color ${c}`} aria-pressed={n.data.color === c} style={{ background: c }} onClick={() => S.patch(n.id, { color: c })} />)}</div></fieldset>}
         {n.type === 'part' && <fieldset><legend>What happens to it</legend><div className="chips">{statuses.map((s) => <button key={s.id} className={`s-${s.id}`} aria-pressed={n.data.status === s.id} onClick={() => S.patch(n.id, { status: n.data.status === s.id ? undefined : (s.id as Status) })}>{s.name}</button>)}</div></fieldset>}
         <label htmlFor="d-notes">Notes</label><textarea id="d-notes" rows={4} value={n.data.notes ?? ''} onChange={(e) => S.patch(n.id, { notes: e.target.value })} />
-        {links.length > 0 && <><h3>Connections</h3><ul className="links">{links.map((e) => { const out = e.source === n.id, other = out ? e.target : e.source; return <li key={e.id}><button onClick={() => S.select([other])}>{out ? 'to' : 'from'} <b>{name(other)}</b>{e.data?.label ? `: ${e.data.label}` : ''}</button></li> })}</ul></>}
+        {steps('Comes before', before, 'source')}{steps('Comes after', after, 'target')}
       </> : <h2>{picked.length} selected</h2>}
       {movable && others.length > 0 && <><h3>Send to another project</h3>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => S.send(ids, o.id, false)}>Move</button><button onClick={() => S.send(ids, o.id, true)}>Copy</button></div>)}</>}
       <div className="row">{movable && <button onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" onClick={() => S.remove(ids, [])}>Remove</button></div>
@@ -151,8 +160,9 @@ function Toast() {
 
 function Find() {
   const [q, setQ] = useState(''), nodes = useBoard((s) => s.nodes), flow = useReactFlow()
-  const hits = q.trim() ? nodes.filter((n) => `${n.data.label} ${n.data.detail ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
-  const go = (n: BNode) => { const p = abs(nodes, n), s = size(n); setQ(''); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
+  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view }).nodes
+  const hits = q.trim() ? on.filter((n) => `${n.data.label} ${n.data.detail ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
+  const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
   return (
     <div className="find">
       <input id="find-board" type="search" placeholder="Find on the board" aria-label="Find on the board" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) go(hits[0]); if (e.key === 'Escape') setQ('') }} />
@@ -162,7 +172,7 @@ function Find() {
 }
 
 export function App() {
-  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState()
+  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), board = useMemo(() => shown({ nodes, edges, view }), [nodes, edges, view])
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
   const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [shelf, setShelf] = useState(() => innerWidth > 800), [dead, setDead] = useState('')
   const alt = useRef(false), started = useRef(false)
@@ -195,7 +205,7 @@ export function App() {
     const now = useBoard.getState().nodes, me = now.find((m) => m.id === n.id)!, a = abs(now, me), s = size(me)
     useBoard.getState().setDropOn(boxAt(now, { x: a.x + s.w / 2, y: a.y + (me.type === 'area' ? 20 : s.h / 2) }, withInside(now, all.map((m) => m.id)))?.id)
   }, [])
-  const projects = useMemo(() => nodes.filter((n) => n.type === 'project'), [nodes])
+  const projects = useMemo(() => board.nodes.filter((n) => n.type === 'project'), [board])
   const zoomTo = (n: BNode) => { const s = size(n); void flow.fitBounds({ x: n.position.x, y: n.position.y - 50, width: s.w, height: s.h + 50 }, { duration: 450, padding: 0.04 }) }
   if (dead) return <main className="dead"><h1>The board could not be opened</h1><p>{dead}</p><button className="solid" onClick={() => location.reload()}>Try again</button></main>
   return (
@@ -210,18 +220,22 @@ export function App() {
           <button data-do="add-project" disabled={readOnly} onClick={() => { S.addProject(); void fit() }}>+ Project</button>
         </nav>
         <Find />
-        <fieldset className="mode" disabled={readOnly}><legend>Dragging to another project</legend>
-          {(['move', 'copy'] as const).map((m) => <button key={m} aria-pressed={mode === m} title={m === 'move' ? 'Dragging between projects moves the component. Hold Alt to copy.' : 'Dragging between projects leaves the original in place.'} onClick={() => S.setMode(m)}>{m === 'move' ? 'Move' : 'Copy'}</button>)}
+        <fieldset className="mode"><legend>View</legend>
+          <button data-view="flow" aria-pressed={view === 'flow'} title="What comes before what, from left to right" onClick={() => { S.setView('flow'); void fit() }}>Flow</button>
+          <button data-view="boxes" aria-pressed={view === 'boxes'} title="Where each part runs. Drag parts to arrange them." onClick={() => { S.setView('boxes'); void fit() }}>Boxes</button>
         </fieldset>
+        {view === 'boxes' && <fieldset className="mode dragmode" disabled={readOnly}><legend>Dragging to another project</legend>
+          {(['move', 'copy'] as const).map((m) => <button key={m} aria-pressed={mode === m} title={m === 'move' ? 'Dragging between projects moves the component. Hold Alt to copy.' : 'Dragging between projects leaves the original in place.'} onClick={() => S.setMode(m)}>{m === 'move' ? 'Move' : 'Copy'}</button>)}
+        </fieldset>}
         <button className="icon" data-do="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length || readOnly} onClick={S.undo}><svg viewBox="0 0 20 20"><path d="M7 4L3 8l4 4M3 8h9a5 5 0 0 1 0 9H8" /></svg></button>
         <button className="icon" data-do="redo" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length || readOnly} onClick={S.redo}><svg viewBox="0 0 20 20"><path d="M13 4l4 4-4 4M17 8H8a5 5 0 0 0 0 9h4" /></svg></button>
         <button data-do="versions" aria-pressed={history} onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(!history); void disk.loadVersions().catch(oops) }}>Versions</button>
       </header>
       <div className="body">
         {shelf && !readOnly && <Library />}
-        <main className={`stage ${far ? 'far' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(useBoard.getState().nodes, p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
-          onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); S.add(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
-          <ReactFlow<BNode, BEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
+        <main className={`stage ${view} ${far ? 'far' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(shown().nodes, p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
+          onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); place(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
+          <ReactFlow<BNode, BEdge> nodes={board.nodes} edges={board.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
             onConnect={(c) => S.connect(c.source, c.target)}
             onConnectEnd={(e, c) => {
               // Dropping anywhere on a component counts, not only on its small dots.
@@ -231,7 +245,7 @@ export function App() {
               if (to) S.connect(c.fromNode.id, to)
             }} connectionMode={ConnectionMode.Loose} connectionRadius={36}
             onNodeDragStart={() => S.remember()} onNodeDrag={over} onNodeDragStop={(_, __, all) => S.drop(all.map((n) => n.id), mode === 'copy' || alt.current)}
-            nodesDraggable={!readOnly} nodesConnectable={!readOnly} selectNodesOnDrag={false} elevateNodesOnSelect={false} zIndexMode="manual" selectionMode={SelectionMode.Partial}
+            nodesDraggable={!readOnly && view === 'boxes'} nodesConnectable={!readOnly} selectNodesOnDrag={false} elevateNodesOnSelect={false} zIndexMode="manual" selectionMode={SelectionMode.Partial}
             deleteKeyCode={null} minZoom={0.08} maxZoom={2.2} fitView proOptions={{ hideAttribution: false }}>
             <Background variant={BackgroundVariant.Dots} gap={24} size={1.6} />
             <Controls showInteractive={false} />

@@ -132,7 +132,7 @@ await test('lists every tool, with annotations', async () => {
   const { tools } = await client.listTools();
   assert.deepEqual(
     tools.map((t) => t.name).sort(),
-    ('open_app get_board list_kinds add_component add_area add_project update move connect update_connection remove focus say ' +
+    ('open_app get_board list_kinds add_component add_area add_project update move connect update_connection remove focus set_view say ' +
       'undo redo screenshot list_files open_file new_file save_version list_versions restore_version').split(' ').sort(),
   );
   const get = (name) => tools.find((t) => t.name === name);

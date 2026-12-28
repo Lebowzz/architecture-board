@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { ReactFlowInstance } from '@xyflow/react'
 import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
 import { abs, boxAt, freeSpot, isBox, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data } from './store'
+import { shown } from './flow'
 import { useDisk, windowId } from './disk'
 import { example } from './example'
 import { picture } from './picture'
@@ -32,7 +33,9 @@ async function toElement(el: Element | null | undefined, click = true) {
   if (click) await press()
 }
 const nodesNow = () => useBoard.getState().nodes
-const rect = (id: string) => { const n = nodesNow().find((m) => m.id === id)!; return { ...abs(nodesNow(), n), ...size(n) } }
+/** Where something is on screen. The Flow view has no areas, so there an area stands for its project. */
+const rect = (id: string) => { const all = shown().nodes, n = all.find((m) => m.id === id) ?? all.find((m) => m.id === projectOf(nodesNow(), id)?.id) ?? all[0]; return { ...abs(all, n), ...size(n) } }
+const inFlow = () => useBoard.getState().view === 'flow'
 type R = { x: number; y: number; w: number; h: number }
 /** Moves the view only when something is off screen or too small to follow. */
 async function show(rs: R[], always = false) {
@@ -73,7 +76,10 @@ async function add(a: any, isArea: boolean) {
   await toElement(document.querySelector(`[data-kind="${kind}"][data-area="${isArea}"]`))
   useCursor.setState({ carry: isArea ? 'area' : kind })
   const w = isArea ? 400 : W, h = isArea ? 240 : H
-  if (into) {
+  if (into && inFlow()) {
+    await show([rect(into.id)]); S().setDropOn(projectOf(nodesNow(), into.id)?.id)
+    await toNode(into.id)
+  } else if (into) {
     const spot = freeSpot(nodesNow(), into, w, h), o = abs(nodesNow(), into), r = { x: o.x + spot.x, y: o.y + spot.y, w, h }
     await show([{ ...r, x: r.x - 60, y: r.y - 60, w: w + 120, h: h + 120 }])
     S().setDropOn(into.id)
@@ -82,7 +88,7 @@ async function add(a: any, isArea: boolean) {
   useCursor.setState({ carry: undefined }); S().setDropOn(undefined)
   const id = S().addInto(into?.id, kind, isArea)
   await press()
-  if (!into) await show([rect(id)])
+  if (!into || inFlow()) await show([rect(id)])
   S().patch(id, d)
   return { id }
 }
@@ -130,9 +136,9 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
       if (withInside(nodesNow(), [n.id]).has(to.id)) throw new Refuse(`${n.data.label} cannot go inside itself.`)
     }
     const f = rect(ids[0].id), t = rect(to.id), s = freeSpot(nodesNow().filter((n) => n.id !== ids[0].id), to, f.w, f.h)
-    const land = { x: t.x + s.x, y: t.y + s.y, w: f.w, h: f.h }
+    const land = inFlow() ? t : { x: t.x + s.x, y: t.y + s.y, w: f.w, h: f.h }
     await show([f, land]); await toNode(ids[0].id); await press()
-    useCursor.setState({ carry: ids[0].type === 'part' ? ids[0].data.kind : 'area' }); S().setDropOn(to.id)
+    useCursor.setState({ carry: ids[0].type === 'part' ? ids[0].data.kind : 'area' }); S().setDropOn(inFlow() ? projectOf(nodesNow(), to.id)?.id : to.id)
     await toPoint({ x: land.x + land.w / 2, y: land.y + (ids[0].type === 'part' ? land.h / 2 : 18) })
     useCursor.setState({ carry: undefined }); S().setDropOn(undefined)
     const out = S().send(ids.map((n) => n.id), to.id, !!a.copy)
@@ -175,6 +181,11 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     if (ids.length) { useBoard.getState().select(ids.filter((i) => node(i).type === 'part')); await toNode(ids[0]) }
     return {}
   },
+  set_view: async (a) => {
+    if (a.view !== 'flow' && a.view !== 'boxes') throw new Refuse('view must be flow or boxes.')
+    await toElement(document.querySelector(`[data-view="${a.view}"]`)); useBoard.getState().setView(a.view); await fit()
+    return { view: a.view }
+  },
   say: async (a) => { const t = text(a.text, 'text', 400); useCursor.setState({ says: t }); await wait(Math.min(2500, 500 + t.length * 18)); return {} },
   undo: async () => { const done = useBoard.getState().past.length > 0; await toElement(document.querySelector('[data-do="undo"]')); useBoard.getState().undo(); return { done } },
   redo: async () => { const done = useBoard.getState().future.length > 0; await toElement(document.querySelector('[data-do="redo"]')); useBoard.getState().redo(); return { done } },
@@ -192,11 +203,11 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
 }
 const words: Record<string, string> = {
   get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', connect: 'Connecting',
-  update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
+  update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', set_view: 'Changing the view', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
   save_version: 'Saving a version', list_versions: 'Reading versions', restore_version: 'Going back to a version',
 }
 /** Fits the whole board in the window. */
-export async function fit() { await wait(60); await show(nodesNow().filter((n) => !n.parentId).map((n) => rect(n.id)), true) }
+export async function fit() { await wait(60); await show(shown().nodes.filter((n) => !n.parentId).map((n) => rect(n.id)), true) }
 
 let rest: ReturnType<typeof setTimeout>
 async function run(m: { id: string; cmd: string; args: any; by: string }) {

@@ -24,9 +24,11 @@ To update: `git pull`, then `npm ci`. Your boards are not touched.
 | To do this | Do that |
 |---|---|
 | Add a component | Drag it from the left, or click it |
-| Move it to another project | Drag it there. Hold Alt, or choose Copy at the top, to leave the original in place |
+| See what comes before what | Choose Flow at the top. Each project reads from left to right, worked out from the connections |
+| See where things run, and arrange them | Choose Boxes at the top |
+| Move it to another project | In Boxes, drag it there. Hold Alt, or choose Copy at the top, to leave the original in place |
 | Connect two components | Point at one, then drag from a blue dot to the other |
-| See what something touches | Click it. Everything else fades |
+| See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright |
 | Edit, mark as Keep, Rework, Drop or New | Click it and use the panel on the right |
 | Select several | Shift and drag, or Ctrl and click |
 | Remove | Delete key |

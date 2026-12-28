@@ -44,6 +44,7 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | `connect`, `update_connection` | Draw or change a connection |
 | `remove` | Deletes things; a box takes its contents along |
 | `focus` | Moves your view to certain things |
+| `set_view` | Switches between the Flow and Boxes views |
 | `say` | Shows a message beside Claude's cursor |
 | `undo`, `redo` | Step back or forward |
 | `screenshot` | Takes a picture of the board |

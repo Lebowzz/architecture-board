@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { Edge, Node, OnEdgesChange, OnNodesChange, XYPosition } from '@xyflow/react'
 import { H, W, areas, kindOf } from './kinds'
+import type { Route } from './flow'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -11,9 +12,11 @@ export type Data = {
   kind: string; label: string; detail?: string; notes?: string; status?: Status; color?: string
   /** The project a component came from, once it has left it */
   from?: string; fromColor?: string
+  /** Only in the Flow view, never saved: the area it is in, and whether nothing comes before it */
+  place?: string; first?: boolean
 }
 export type BNode = Node<Data>
-export type BEdge = Edge<{ label?: string; dashed?: boolean }>
+export type BEdge = Edge<{ label?: string; dashed?: boolean; /** Only in the Flow view, never saved */ route?: Route }>
 export type Board = { nodes: BNode[]; edges: BEdge[] }
 
 export const HEADER = 44
@@ -166,7 +169,12 @@ export const boardText = ({ nodes, edges }: Board) => JSON.stringify({
 }, null, 1)
 
 
+export type View = 'flow' | 'boxes'
+const savedView = (): View => { try { return localStorage.getItem('view') === 'boxes' ? 'boxes' : 'flow' } catch { return 'flow' } }
+
 type State = Board & {
+  view: View
+  setView(v: View): void
   past: Board[]; future: Board[]; mode: 'move' | 'copy'; dropOn?: string; toast?: { text: string; undo?: boolean; n: number }; readOnly?: boolean; by: 'You' | 'Claude'
   onNodesChange: OnNodesChange<BNode>
   onEdgesChange: OnEdgesChange<BEdge>
@@ -203,7 +211,8 @@ export const useBoard = create<State>((set, get) => {
   const rememberTyping = (key: string) => { if (lastPatch !== key) { remember(); lastPatch = key } }
   const only = (nodes: BNode[], ids: Set<string>) => nodes.map((n) => (!!n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) }))
   return {
-    nodes: [], edges: [], past: [], future: [], mode: 'move', by: 'You',
+    nodes: [], edges: [], past: [], future: [], mode: 'move', by: 'You', view: savedView(),
+    setView: (view) => { try { localStorage.setItem('view', view) } catch { /* fine */ } set({ view, dropOn: undefined }) },
     onNodesChange: (c) => set((s) => ({ nodes: c.applyTo(s.nodes) })),
     onEdgesChange: (c) => set((s) => ({ edges: c.applyTo(s.edges) })),
     remember,

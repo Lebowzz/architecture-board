@@ -15,12 +15,13 @@ const only = process.argv[2]
 const launch = async () => { for (const channel of ['msedge', 'chrome']) try { return await chromium.launch({ channel }) } catch { /* next */ } throw new Error('This test needs Edge or Chrome.') }
 const browser = await launch()
 
-async function world(job) {
+async function world(job, view = 'boxes') {
   const home = await mkdtemp(path.join(os.tmpdir(), 'archboard-'))
   const env = { ...process.env, ARCHBOARD_HOME: home, ARCHBOARD_PORT: '0', ARCHBOARD_AUTO_MS: '1500' }
   const server = spawn(process.execPath, [path.join(root, 'server/index.mjs')], { env, stdio: ['ignore', 'pipe', 'inherit'] })
   const url = await new Promise((ok, no) => { server.stdout.on('data', (d) => { const m = /http:\/\/127\.0\.0\.1:\d+/.exec(d); if (m) ok(m[0]) }); server.on('exit', () => no(new Error('server stopped'))) })
   const context = await browser.newContext({ viewport: { width: 1500, height: 950 } }), page = await context.newPage(), errors = []
+  await context.addInitScript((v) => { if (!localStorage.getItem('view')) localStorage.setItem('view', v) }, view)
   page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && !m.text().includes('400 (Bad Request)') && errors.push(m.text()))
   try {
     await page.goto(url)
@@ -50,6 +51,23 @@ const tests = {
     await drag(page, await middle(part(page, 'Card payments')), await target()); await saved(page)
     f = await disk(); assert.deepEqual(find(f, 'Card payments').map((n) => projectOf(f, n)).sort(), ['Shop next', 'Shop today'])
   }),
+  'flow view: order, trail, connecting, and nothing saved moves': () => world(async ({ page, disk }) => {
+    const places = (f) => f.board.nodes.map((n) => [n.id, n.position, n.parentId, n.width]), x = async (id) => (await page.locator(`.react-flow__node[data-id="${id}"]`).boundingBox()).x
+    let f = await disk(); const before = places(f), n = f.board.edges.length
+    for (const e of f.board.edges) assert.ok(await x(e.source) < await x(e.target), `${e.source} is left of ${e.target}`)
+    assert.equal(await page.locator('.react-flow__node-area').count(), 0)
+    await page.getByRole('button', { name: 'Shop today' }).first().click(); await page.waitForTimeout(700)
+    await page.locator('.react-flow__node[data-id="s5"]').click(); await page.waitForTimeout(250)
+    for (const id of ['s1', 's2', 's4', 's5', 's9']) assert.equal(await page.locator(`.react-flow__node[data-id="${id}"] .part.dim`).count(), 0, `${id} is bright`)
+    for (const id of ['s6', 's7', 's11']) assert.equal(await page.locator(`.react-flow__node[data-id="${id}"] .part.dim`).count(), 1, `${id} fades`)
+    await page.locator('.details h3', { hasText: 'Comes before' }).waitFor()
+    const from = page.locator('.react-flow__node[data-id="s7"]'); await from.hover()
+    await drag(page, await middle(from.locator('.react-flow__handle-right')), await middle(page.locator('.react-flow__node[data-id="s8"]'))); await saved(page)
+    f = await disk(); assert.equal(f.board.edges.length, n + 1, 'connected'); assert.deepEqual(places(f), before, 'saved places stay')
+    assert.ok(!JSON.stringify(f.board).includes('route'), 'the drawing is not saved')
+    await page.locator('[data-view="boxes"]').click(); await page.locator('.react-flow__node-area').first().waitFor(); await page.waitForTimeout(700); await saved(page)
+    assert.deepEqual(places(await disk()), before)
+  }, 'flow'),
   'add from the library, edit, connect, remove, reload': () => world(async ({ page, disk }) => {
     await page.getByRole('button', { name: 'Shop next' }).first().click(); await page.waitForTimeout(700)
     const a = await areaSpot(page, 'Storage'), all = await page.locator('.react-flow__node-area', { hasText: 'Storage' }).all()

@@ -1,9 +1,10 @@
 import { toPng } from 'html-to-image'
-import { abs, size, useBoard } from './store'
+import { shown } from './flow'
+import { abs, size } from './store'
 
 /** A picture of the whole board, or of one project, whatever is on screen right now. */
 export async function picture(projectId?: string, max = 3200) {
-  const { nodes } = useBoard.getState(), tops = nodes.filter((n) => (projectId ? n.id === projectId : !n.parentId))
+  const { nodes } = shown(), tops = nodes.filter((n) => (projectId ? n.id === projectId : !n.parentId))
   if (!tops.length) throw new Error('There is nothing on the board to picture.')
   const pad = 40, up = 110
   const r = tops.map((n) => ({ ...abs(nodes, n), ...size(n) }))
