@@ -1,0 +1,95 @@
+// The Services view: everything on the board that does work, what it does and what it touches, as one list.
+// It is worked out from the connections and the steps inside each component. Nothing here is saved.
+import { useState } from 'react'
+import { Shape, categories, kindOf } from './kinds'
+import { patternOf } from './patterns'
+import { statuses, useBoard, type BEdge, type BNode } from './store'
+
+const sorts = [
+  { id: 'called', name: 'Called on request', kinds: ['mcp', 'api', 'gateway', 'server', 'container', 'webapp', 'agent', 'tool'] },
+  { id: 'flow', name: 'Workflows', kinds: ['workflow', 'dataflow'] },
+  { id: 'timed', name: 'On a schedule', kinds: ['timer'] },
+  { id: 'logic', name: 'Shared logic', kinds: ['function', 'rule', 'licence'] },
+] as const
+const sortOf = (n: BNode) => sorts.findIndex((s) => (s.kinds as readonly string[]).includes(n.data.kind))
+
+type Touch = { id: string; name: string; how: string[]; cat: string }
+export type Service = { node: BNode; sort: number; asks: string[]; callers: string[]; touches: Touch[]; gives: string[]; count: number; warns: number }
+export type Place = { id: string; name: string; project?: BNode; services: Service[] }
+
+/** Everything that does work, by project and then by where it runs. */
+export function services(nodes: BNode[], edges: BEdge[]): Place[] {
+  const by = new Map(nodes.map((n) => [n.id, n])), places = new Map<string, Place>()
+  const top = (n?: BNode): BNode | undefined => { while (n && n.type !== 'project') n = by.get(n.parentId ?? ''); return n }
+  for (const n of nodes) {
+    const sort = n.type === 'part' ? sortOf(n) : -1
+    if (sort < 0) continue
+    const steps = n.data.stages?.flatMap((g) => g.steps) ?? [], touched = new Map<string, Touch>()
+    const touch = (id: string, how?: string) => {
+      const p = by.get(id); if (!p || id === n.id) return
+      const t = touched.get(id) ?? { id, name: p.data.label, how: [], cat: kindOf(p.data.kind).cat }
+      if (how && !t.how.includes(how)) t.how.push(how)
+      touched.set(id, t)
+    }
+    for (const s of steps) for (const u of s.uses ?? []) touch(u.id, u.label)
+    for (const e of edges) if (e.source === n.id && !touched.has(e.target)) touch(e.target, e.data?.label)
+    const home = by.get(n.parentId ?? ''), project = top(n), key = home?.id ?? ''
+    const place = places.get(key) ?? { id: key, name: home?.type === 'area' ? home.data.label : '', project, services: [] }
+    place.services.push({
+      node: n, sort, touches: [...touched.values()], count: steps.length, warns: steps.filter((s) => s.warn).length,
+      asks: steps.filter((s) => s.kind === 'trigger').map((s) => s.detail ?? s.name),
+      callers: [...new Set(edges.filter((e) => e.target === n.id && e.source !== n.id).map((e) => by.get(e.source)?.data.label).filter((x) => x !== undefined))],
+      gives: steps.filter((s) => s.kind === 'end').map((s) => s.detail ?? s.name),
+    })
+    places.set(key, place)
+  }
+  const order = nodes.filter((n) => n.type === 'project').sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y).map((n) => n.id)
+  const rank = (p: Place) => (p.project ? order.indexOf(p.project.id) : order.length)
+  for (const p of places.values()) p.services.sort((a, b) => a.sort - b.sort)
+  return [...places.values()].sort((a, b) => rank(a) - rank(b) || b.services.length - a.services.length)
+}
+
+export function Services() {
+  const nodes = useBoard((s) => s.nodes), edges = useBoard((s) => s.edges), [only, setOnly] = useState<number>(), all = services(nodes, edges)
+  const count = (i?: number) => all.reduce((n, p) => n + p.services.filter((s) => i === undefined || s.sort === i).length, 0)
+  const some = all.map((p) => ({ ...p, services: p.services.filter((s) => only === undefined || s.sort === only) })).filter((p) => p.services.length)
+  const go = (n: BNode) => { const S = useBoard.getState(); if (n.data.stages?.length) S.setOpen(n.id); else { S.setView('flow'); S.select([n.id]) } }
+  return (
+    <section className="services" aria-label="Services">
+      <div className="sheetof">
+        <div className="filters" role="group" aria-label="Which services">
+          <button aria-pressed={only === undefined} onClick={() => setOnly(undefined)}>All <small>{count()}</small></button>
+          {sorts.map((s, i) => count(i) > 0 && <button key={s.id} data-sort={s.id} aria-pressed={only === i} onClick={() => setOnly(only === i ? undefined : i)}>{s.name} <small>{count(i)}</small></button>)}
+        </div>
+        {!some.length && <p className="none">Nothing here does work yet. Add a tool, an API, a workflow, a timer job or a code module.</p>}
+        {some.map((p, i) => (
+          <section key={p.id} className="placeof">
+            {p.project?.id !== some[i - 1]?.project?.id && <h2 data-project={p.project?.id}><i style={{ background: p.project?.data.color }} />{p.project?.data.label ?? 'Not in a project'}</h2>}
+            {p.name && <h3>{p.name}</h3>}
+            <table>
+              <thead><tr><th>Service</th><th>Starts when</th><th>What it does</th><th>Works with</th><th>Gives back</th></tr></thead>
+              <tbody>{p.services.map((s) => <Row key={s.node.id} s={s} go={go} />)}</tbody>
+            </table>
+          </section>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function Row({ s, go }: { s: Service; go(n: BNode): void }) {
+  const d = s.node.data, kind = kindOf(d.kind), pattern = patternOf(d.pattern)
+  return (
+    <tr data-service={s.node.id} className={d.status === 'drop' ? 'dropped' : ''} onClick={() => go(s.node)}>
+      <th scope="row"><div className="who">
+        <span className={`mini c-${kind.cat}`} title={`${kind.name} (${categories.find((c) => c.id === kind.cat)?.name})`}><Shape kind={kind} /></span>
+        <div><button onClick={(e) => { e.stopPropagation(); go(s.node) }}>{d.label}</button>{d.detail && <small>{d.detail}</small>}
+          {(d.status || pattern) && <span className="marks">{d.status && <em className={`s-${d.status}`}>{statuses.find((x) => x.id === d.status)!.name}</em>}{pattern && <em className="pat">{pattern.name}</em>}</span>}</div>
+      </div></th>
+      <td>{s.asks.map((a, i) => <p key={i}>{a}</p>)}{s.callers.length > 0 && <small>From {s.callers.join(', ')}</small>}</td>
+      <td>{d.stages?.length ? <><ol>{d.stages.map((g, i) => <li key={i}>{g.name}{g.loop && <small> (repeats)</small>}</li>)}</ol><small className="more">{s.count} steps{s.warns > 0 && <b> {s.warns} to know about</b>}</small></> : <>{d.notes && <p>{d.notes}</p>}<small>No steps added yet</small></>}</td>
+      <td><ul>{s.touches.map((t) => <li key={t.id}><i className={`c-${t.cat}`} />{t.name}{t.how.length > 0 && <small> {t.how.join(', ')}</small>}</li>)}</ul></td>
+      <td>{s.gives.map((g, i) => <p key={i}>{g}</p>)}</td>
+    </tr>
+  )
+}

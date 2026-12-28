@@ -4,6 +4,11 @@ import { abs, size, useBoard } from './store'
 
 /** A picture of the whole board, or of one project, whatever is on screen right now. */
 export async function picture(projectId?: string, max = 3200) {
+  const list = document.querySelector<HTMLElement>('.sheetof')
+  if (list && !projectId) {
+    const w = list.offsetWidth, h = list.offsetHeight, k = Math.min(1.5, max / w, max / h), width = Math.round(w * k), height = Math.round(h * k)
+    return { url: await toPng(list, { width, height, pixelRatio: 1, backgroundColor: getComputedStyle(document.querySelector('.services')!).backgroundColor, style: { margin: '0', width: `${w}px`, height: `${h}px`, transform: `scale(${k})`, transformOrigin: '0 0' } }), width, height }
+  }
   const { nodes } = shown(), open = projectId ? undefined : opened(useBoard.getState())?.id, tops = nodes.filter((n) => (projectId || open ? n.id === (projectId ?? open) : !n.parentId))
   if (!tops.length) throw new Error('There is nothing on the board to picture.')
   const pad = 40, up = 110

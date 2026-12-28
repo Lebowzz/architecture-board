@@ -181,8 +181,10 @@ export const boardText = ({ nodes, edges }: Board) => JSON.stringify({
 }, null, 1)
 
 
-export type View = 'flow' | 'boxes'
-const savedView = (): View => { try { return localStorage.getItem('view') === 'boxes' ? 'boxes' : 'flow' } catch { return 'flow' } }
+/** Services is a list on top of the board, so the board underneath is then the Flow one. */
+export const views = ['flow', 'services', 'boxes'] as const
+export type View = (typeof views)[number]
+const savedView = (): View => { try { return views.find((v) => v === localStorage.getItem('view')) ?? 'flow' } catch { return 'flow' } }
 
 type State = Board & {
   view: View
@@ -191,6 +193,8 @@ type State = Board & {
   spot?: string
   /** The component whose steps are shown, and the step being looked at */
   open?: string; step?: string
+  /** The steps were opened from the Services list, so closing them goes back there */
+  listed?: boolean
   setOpen(id?: string): void
   setStep(id?: string): void
   setSpot(id?: string): void
@@ -231,10 +235,15 @@ export const useBoard = create<State>((set, get) => {
   const only = (nodes: BNode[], ids: Set<string>) => nodes.map((n) => (!!n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) }))
   return {
     nodes: [], edges: [], past: [], future: [], mode: 'move', by: 'You', view: savedView(),
-    setOpen: (open) => { if (open && get().view !== 'flow') get().setView('flow'); set({ open, step: undefined, spot: undefined }) },
+    setOpen: (open) => {
+      const listed = get().listed || get().view === 'services'
+      if (!open && get().open && get().listed) return get().setView('services')
+      if (open && get().view !== 'flow') get().setView('flow')
+      set({ open, step: undefined, spot: undefined, listed: !!open && listed })
+    },
     setStep: (step) => set({ step }),
     setSpot: (spot) => { get().select([]); set({ spot }) },
-    setView: (view) => { try { localStorage.setItem('view', view) } catch { /* fine */ } set({ view, dropOn: undefined, open: undefined, step: undefined }) },
+    setView: (view) => { try { localStorage.setItem('view', view) } catch { /* fine */ } if (view === 'services') get().select([]); set({ view, dropOn: undefined, open: undefined, step: undefined, listed: false }) },
     onNodesChange: (c) => set((s) => ({ nodes: c.applyTo(s.nodes) })),
     onEdgesChange: (c) => set((s) => ({ edges: c.applyTo(s.edges) })),
     remember,

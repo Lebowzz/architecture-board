@@ -38,7 +38,7 @@ export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
       <div className="words" style={style}><b><Breakable text={data.label} /></b>{data.detail && <small>{data.detail}</small>}</div>
       {data.status && <span className={`status s-${data.status}`}>{statuses.find((s) => s.id === data.status)!.name}</span>}
       {pattern && <span className="pattern" title={pattern.hint}><PatternIcon id={pattern.id} />{pattern.name}</span>}
-      {!!data.stages?.length && !data.near && <span className={`inside ${data.status ? 'beside' : ''}`}>{data.stages.reduce((n, s) => n + s.steps.length, 0)} steps</span>}
+      {!!data.stages?.length && <span className={`inside ${data.status ? 'beside' : ''}`}>{data.stages.reduce((n, s) => n + s.steps.length, 0)} steps</span>}
       {data.first && <span className="first">Start</span>}
       {data.place && <span className="place">{data.place}</span>}
       {data.from && <span className="from" style={{ background: data.fromColor }}>from {data.from}</span>}
@@ -50,7 +50,7 @@ export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
 const zoomOf = (s: { transform: [number, number, number] }) => Math.round(s.transform[2] * 20) / 20
 
 export const Box = memo(({ id, type, data, selected }: NodeProps<BNode>) => {
-  const isProject = type === 'project', over = useBoard((s) => s.dropOn === id), locked = useBoard((s) => s.readOnly || s.view === 'flow')
+  const isProject = type === 'project', over = useBoard((s) => s.dropOn === id), locked = useBoard((s) => s.readOnly || s.view !== 'boxes')
   const zoom = useViewportStore(zoomOf), empty = useBoard((s) => isProject && !s.nodes.some((n) => n.parentId === id))
   const style = { '--c': data.color ?? 'var(--quiet)', '--up': Math.min(3.2, Math.max(1, 0.8 / Math.max(zoom, 0.1))) } as CSSProperties
   return (
@@ -73,12 +73,12 @@ const stepCat: Record<StepKind, string> = { trigger: 'people', action: 'compute'
 
 /** An opened component: its steps in place of itself, wired to the parts they use. */
 export const Steps = memo(({ id, data }: NodeProps<BNode>) => {
-  const p = data.panel!, step = useBoard((s) => s.step), parts = useBoard((s) => s.nodes), S = useBoard.getState()
+  const p = data.panel!, step = useBoard((s) => s.step), listed = useBoard((s) => s.listed), parts = useBoard((s) => s.nodes), S = useBoard.getState()
   const chosen = parts.find((n) => n.selected && n.id !== id && p.parts.has(n.id))?.id, cat = (x?: string) => kindOf(parts.find((n) => n.id === x)?.data.kind ?? '').cat
   const lit = (w: { part?: string; step?: string }) => !!w.part && (step ? w.step === step : chosen === w.part), quiet = step || chosen
   return (
     <div className="steps" style={{ width: p.w, height: p.h }}>
-      <header><b>{data.label}</b><span>{data.detail ? `${data.detail}. ` : ''}Click a step to see what it does.</span><button onClick={(e) => { e.stopPropagation(); S.setOpen() }}>Close</button></header>
+      <header><b>{data.label}</b><span>{data.detail ? `${data.detail}. ` : ''}Click a step to see what it does.</span><button onClick={(e) => { e.stopPropagation(); S.setOpen() }}>{listed ? 'Back to services' : 'Close'}</button></header>
       {p.rows.map((r, i) => <div key={i} className={`stagebox ${r.loop ? 'loop' : ''}`} style={{ left: r.x, top: r.y, width: r.w, height: r.h }}><b>{i + 1}. {r.name}</b></div>)}
       <svg width={p.w} height={p.h} aria-hidden="true">{p.wires.map((w, i) => <g key={i} className={`wire ${w.part ? `out c-${cat(w.part)}` : ''} ${w.loop ? 'again' : ''} ${lit(w) ? 'lit' : quiet && w.part ? 'quiet' : ''}`}><path d={w.d} /><path className="end" d="M0 0L-10 -5L-10 5Z" transform={`translate(${w.tip.x} ${w.tip.y}) rotate(${w.tip.turn})`} /></g>)}</svg>
       {p.wires.map((w, i) => w.label && <span key={i} className="linklabel" style={{ transform: `translate(-50%,-50%) translate(${w.label.x}px,${w.label.y}px)` }}>{w.label.text}</span>)}

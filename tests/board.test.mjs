@@ -145,6 +145,17 @@ const tests = {
     assert.equal(await ws('role=controller&token=wrong'), 'refused'); assert.equal(await ws('role=app&window=x', 'https://example.com'), 'refused')
     const { token } = JSON.parse(await readFile(path.join(home, '.server.json'), 'utf8')); assert.equal(await ws(`role=controller&token=${token}`), 'open')
   }),
+  'services: overview, filter, open steps and come back': () => world(async ({ page, disk }) => {
+    const before = JSON.stringify((await disk()).board)
+    await page.locator('[data-view="services"]').click(); const row = page.locator('[data-service]').filter({ has: page.locator('th button', { hasText: 'Tool server' }) })
+    for (const t of ['From Gateway', 'warm jacket', 'Understand the request', 'Product search', 'order number', '5 steps']) await row.filter({ hasText: t }).waitFor()
+    assert.ok(!(await page.locator('[data-service] th button').allTextContents()).includes('Shop database'), 'a database is not a service')
+    await page.locator('[data-sort="timed"]').click(); assert.deepEqual(await page.locator('[data-service] th button').allTextContents(), ['Nightly report'])
+    await page.locator('.filters button').first().click(); await row.getByRole('button').click(); await page.locator('.steps').waitFor(); await page.waitForTimeout(700)
+    await page.getByRole('button', { name: 'Back to services' }).click(); await row.waitFor(); await page.locator('.steps').waitFor({ state: 'detached' })
+    await page.locator('[data-service] th').getByRole('button', { name: 'Stock', exact: true }).click(); await page.locator('#d-name').waitFor(); assert.equal(await page.locator('#d-name').inputValue(), 'Stock')
+    await page.waitForTimeout(400); assert.equal(JSON.stringify((await disk()).board), before, 'looking changes nothing')
+  }, 'flow'),
   'Claude works on the board through the MCP': () => world(async ({ page, env, disk }) => {
     const c = new Client({ name: 'test', version: '1' }); await c.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'mcp/index.mjs')], env }))
     const call = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }), t = r.content.find((x) => x.type === 'text')?.text; if (r.isError) throw new Error(t); return t && !r.content.some((x) => x.type === 'image') ? JSON.parse(t) : r }
@@ -168,6 +179,7 @@ const tests = {
       await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.locator('.steps').waitFor({ state: 'detached' })
       await page.locator('[data-view="flow"]').click(); await page.waitForTimeout(700); await page.locator(`.react-flow__node[data-id="${id}"]`).click(); await page.locator('.steps').waitFor(); await page.waitForTimeout(700); await page.locator('.steps').getByRole('button', { name: 'Close' }).click({ timeout: 5000 }); await page.locator('.steps').waitFor({ state: 'detached' })
       await saved(page); f = await disk(); assert.equal(find(f, 'Order cache')[0].data.stages.length, 2); assert.ok(!JSON.stringify(f.board).includes('panel'))
+      await call('set_view', { view: 'services' }); await page.locator('[data-service]').first().waitFor(); assert.ok((await call('screenshot')).content.some((x) => x.type === 'image')); await call('focus', { ids: [id] }); assert.equal(await page.locator('.services').count(), 0, 'pointing at the board shows the board')
       const v = await call('save_version', { label: 'With the cache' }); await call('remove', { ids: [id] }); f = await disk(); assert.equal(find(f, 'Order cache').length, 0)
       await call('restore_version', { id: v.id }); f = await disk(); assert.equal(find(f, 'Order cache').length, 1)
       assert.ok((await call('list_versions')).versions.some((x) => x.by === 'Claude'))

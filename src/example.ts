@@ -1,7 +1,15 @@
 import { layout } from './layout'
+import type { Stage } from './steps'
 
 const tags: Record<string, string> = { s7: 'scheduled', n3: 'gateway', n4: 'facade' }
-const tagged = (b: ReturnType<typeof layout>) => ({ ...b, nodes: b.nodes.map((n) => (tags[n.id] ? { ...n, data: { ...n.data, pattern: tags[n.id] } } : n)) })
+const inside: Record<string, Stage[]> = {
+  n4: [
+    { name: 'Understand the request', steps: [{ id: 'call', name: 'The assistant calls a tool', kind: 'trigger', detail: '“Find me a warm jacket”' }, { id: 'which', name: 'Search or order?', kind: 'decision', next: [{ to: 'find', label: 'search' }, { to: 'order', label: 'order' }] }] },
+    { name: 'Do it', steps: [{ id: 'find', name: 'Find products', kind: 'data', detail: 'By meaning', uses: [{ id: 'n8', label: 'searches' }], next: [{ to: 'answer' }] }, { id: 'order', name: 'Place the order', kind: 'action', uses: [{ id: 'n5', label: 'places the order' }], next: [{ to: 'answer' }] }] },
+    { name: 'Answer', steps: [{ id: 'answer', name: 'Answer the assistant', kind: 'end', detail: 'Products or an order number' }] },
+  ],
+}
+const tagged = (b: ReturnType<typeof layout>) => ({ ...b, nodes: b.nodes.map((n) => (tags[n.id] || inside[n.id] ? { ...n, data: { ...n.data, pattern: tags[n.id], stages: inside[n.id] } } : n)) })
 
 /** A made-up online shop, to show what a board looks like. */
 export const example = () => tagged(layout([

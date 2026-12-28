@@ -4,7 +4,7 @@ import dagre from '@dagrejs/dagre'
 import { H, W } from './kinds'
 import { bent, type P } from './lines'
 import { panel, type Panel } from './steps'
-import { abs, isBox, projectOf, size, useBoard, type BEdge, type BNode, type Board, type Data, type Level } from './store'
+import { abs, isBox, projectOf, size, useBoard, type BEdge, type BNode, type Board, type Data, type Level, type View } from './store'
 
 /** A drawn line: its path, where its label goes, and where its arrow points. Quiet lines go to supporting parts. */
 export type Route = { d: string; x: number; y: number; tx: number; ty: number; turn: number; back?: boolean; quiet?: boolean }
@@ -193,7 +193,7 @@ function flowBoard(b: Board): Board {
   return result
 }
 
-type Seen = Board & { view: 'flow' | 'boxes'; open?: string }
+type Seen = Board & { view: View; open?: string }
 /** The component whose steps are on screen, if there is one. */
 export const opened = (s: Seen) => (s.view === 'flow' && s.open ? s.nodes.find((n) => n.id === s.open && n.data.stages?.length) : undefined)
 
@@ -219,7 +219,7 @@ function openBoard(base: Board, s: Seen, me: BNode): Board {
 
 /** The board as it is on screen, in the view the person chose. */
 export function shown(s: Seen = useBoard.getState()): Board {
-  if (s.view !== 'flow') return s
+  if (s.view === 'boxes') return s
   const base = flowBoard(s), me = opened(s)
   return me ? openBoard(base, s, me) : base
 }

@@ -10,6 +10,7 @@ import { example } from './example'
 import { UpdateButton, UpdateDialog, look, useUpdates } from './updates'
 import { levelOf, opened, shown } from './flow'
 import { PatternIcon, patternOf, patterns } from './patterns'
+import { Services } from './services'
 
 const nodeTypes = { part: Part, area: Box, project: Box, steps: Steps }, edgeTypes = { link: Link }
 const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'That did not work.')
@@ -18,7 +19,7 @@ const projectsShown = () => shown().nodes.filter((n) => useBoard.getState().view
 /** Adds something at a point. In the Flow view the point only says which project. */
 function place(kind: string, at: { x: number; y: number }, area: boolean) {
   const S = useBoard.getState()
-  if (S.view === 'flow') S.addInto(boxAt(projectsShown(), at)?.id, kind, area)
+  if (S.view !== 'boxes') S.addInto(boxAt(projectsShown(), at)?.id, kind, area)
   else S.add(kind, at, area)
 }
 
@@ -182,7 +183,7 @@ function Find() {
   const [q, setQ] = useState(''), nodes = useBoard((s) => s.nodes), flow = useReactFlow()
   const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open) }).nodes
   const hits = q.trim() ? on.filter((n) => `${n.data.label} ${n.data.detail ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
-  const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
+  const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); if (view === 'services') useBoard.getState().setView('flow'); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
   return (
     <div className="find">
       <input id="find-board" type="search" placeholder="Find on the board" aria-label="Find on the board" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) go(hits[0]); if (e.key === 'Escape') setQ('') }} />
@@ -248,7 +249,8 @@ export function App() {
     useBoard.getState().setDropOn(boxAt(now, { x: a.x + s.w / 2, y: a.y + (me.type === 'area' ? 20 : s.h / 2) }, withInside(now, all.map((m) => m.id)))?.id)
   }, [])
   const projects = useMemo(() => board.nodes.filter((n) => n.type === 'project'), [board])
-  const zoomTo = (n: BNode) => { const s = size(n); void flow.fitBounds({ x: n.position.x, y: n.position.y - 50, width: s.w, height: s.h + 50 }, { duration: 450, padding: 0.04 }) }
+  const zoomTo = (n: BNode) => { if (view === 'services') { document.querySelector(`.services [data-project="${CSS.escape(n.id)}"]`)?.scrollIntoView({ behavior: 'smooth' }); return }
+    const s = size(n); void flow.fitBounds({ x: n.position.x, y: n.position.y - 50, width: s.w, height: s.h + 50 }, { duration: 450, padding: 0.04 }) }
   if (dead) return <main className="dead"><h1>The board could not be opened</h1><p>{dead}</p><button className="solid" onClick={() => location.reload()}>Try again</button></main>
   return (
     <div className="app">
@@ -258,13 +260,14 @@ export function App() {
         <span className={`saved ${disk.state}`} title={disk.problem}>{disk.looking ? 'Old version' : disk.state === 'saved' ? 'Saved' : disk.state === 'saving' ? 'Saving' : 'Not saved'}</span>
         <UpdateButton />
         <nav aria-label="Projects">
-          <button onClick={() => void fit()}>All</button>
+          <button onClick={() => { if (view === 'services') document.querySelector('.services')?.scrollTo({ top: 0, behavior: 'smooth' }); else void fit() }}>All</button>
           {projects.map((p) => <button key={p.id} onClick={() => zoomTo(p)}><i style={{ background: p.data.color }} />{p.data.label}</button>)}
           <button data-do="add-project" disabled={readOnly} onClick={() => { S.addProject(); void fit() }}>+ Project</button>
         </nav>
         <Find />
         <fieldset className="mode"><legend>View</legend>
           <button data-view="flow" aria-pressed={view === 'flow'} title="What comes before what, from left to right" onClick={() => { S.setView('flow'); void fit() }}>Flow</button>
+          <button data-view="services" aria-pressed={view === 'services'} title="Everything that does work: what starts it, what it does and what it touches" onClick={() => S.setView('services')}>Services</button>
           <button data-view="boxes" aria-pressed={view === 'boxes'} title="Where each part runs. Drag parts to arrange them." onClick={() => { S.setView('boxes'); void fit() }}>Boxes</button>
         </fieldset>
         {view === 'boxes' && <fieldset className="mode dragmode" disabled={readOnly}><legend>Dragging to another project</legend>
@@ -274,9 +277,9 @@ export function App() {
         <button className="icon" data-do="redo" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length || readOnly} onClick={S.redo}><svg viewBox="0 0 20 20"><path d="M13 4l4 4-4 4M17 8H8a5 5 0 0 0 0 9h4" /></svg></button>
         <button data-do="versions" aria-pressed={history} onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(!history); void disk.loadVersions().catch(oops) }}>Versions</button>
       </header>
-      <PatternBar />
+      {view !== 'services' && <PatternBar />}
       <div className="body">
-        {shelf && !readOnly && <Library />}
+        {shelf && !readOnly && view !== 'services' && <Library />}
         <main className={`stage ${view} ${opened({ nodes, edges, view, open }) ? 'opened' : ''} ${far ? 'far' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
           onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); place(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
           <ReactFlow<BNode, BEdge> nodes={board.nodes} edges={board.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
@@ -302,6 +305,7 @@ export function App() {
             <Controls showInteractive={false} />
             <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'project' ? (n.data as BNode['data']).color ?? '#888' : n.type === 'area' ? '#ffffff66' : '#ffffffcc')} nodeStrokeWidth={0} />
           </ReactFlow>
+          {view === 'services' && <Services />}
           {!nodes.length && disk.name && <div className="blank"><h1>This board is empty</h1><p>Add a project, then drag components into it.</p><button className="solid" onClick={() => { S.addProject(); void fit() }}>Add a project</button></div>}
           {disk.looking && <div className="old" role="status"><span>You are looking at <b>{disk.looking.label}</b>, {when(disk.looking.time)}</span><button onClick={() => void disk.look().then(fit).catch(oops)}>Back to now</button><button className="solid" onClick={() => void disk.restore(disk.looking!.id).then((l) => S.say(`Went back to ${l}. The newer state is kept in the list.`)).catch(oops)}>Go back to this version</button></div>}
           {disk.state === 'failed' && <div className="old warn" role="alert">{disk.problem}</div>}

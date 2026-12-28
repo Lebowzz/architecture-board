@@ -32,6 +32,7 @@ The app looks on GitHub for a newer version when a window opens, and every 6 hou
 |---|---|
 | Add a component | Drag it from the left, or click it |
 | See what comes before what | Choose Flow at the top. Each project reads from left to right, worked out from the connections |
+| Get an overview of every service: tools, APIs, workflows, jobs and code | Choose Services at the top. Each row says what starts it, what it does, what it works with and what it gives back. Click one to see its steps |
 | See where things run, and arrange them | Choose Boxes at the top |
 | Move it to another project | In Boxes, drag it there. Hold Alt, or choose Copy at the top, to leave the original in place |
 | Connect two components | Point at one, then drag from a blue dot to the other |

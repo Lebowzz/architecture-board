@@ -2,7 +2,7 @@
 import { create } from 'zustand'
 import type { ReactFlowInstance } from '@xyflow/react'
 import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
-import { abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data } from './store'
+import { abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data, views } from './store'
 import { patternOf, patterns } from './patterns'
 import { levelOf, shown } from './flow'
 import { readStages } from './steps'
@@ -38,7 +38,7 @@ async function toElement(el: Element | null | undefined, click = true) {
 const nodesNow = () => useBoard.getState().nodes
 /** Where something is on screen. The Flow view has no areas, so there an area stands for its project. */
 const rect = (id: string) => { const all = shown().nodes, n = all.find((m) => m.id === id) ?? all.find((m) => m.id === projectOf(nodesNow(), id)?.id) ?? all[0]; return { ...abs(all, n), ...size(n) } }
-const inFlow = () => useBoard.getState().view === 'flow'
+const inFlow = () => useBoard.getState().view !== 'boxes'
 type R = { x: number; y: number; w: number; h: number }
 /** Moves the view only when something is off screen or too small to follow. */
 async function show(rs: R[], always = false) {
@@ -189,7 +189,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     return {}
   },
   set_view: async (a) => {
-    if (a.view !== 'flow' && a.view !== 'boxes') throw new Refuse('view must be flow or boxes.')
+    if (!views.includes(a.view)) throw new Refuse(`view must be one of: ${views.join(', ')}.`)
     await toElement(document.querySelector(`[data-view="${a.view}"]`)); useBoard.getState().setView(a.view); await fit()
     return { view: a.view }
   },
@@ -224,6 +224,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
   list_versions: async () => { await useDisk.getState().flush(); await useDisk.getState().loadVersions(); return { versions: useDisk.getState().versions } },
   restore_version: async (a) => { await toElement(document.querySelector('[data-do="versions"]')); return { restored: await useDisk.getState().restore(need(a.id, 'id'), 'Claude') } },
 }
+const onBoard = new Set(['add_component', 'add_area', 'add_project', 'update', 'move', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
 const words: Record<string, string> = {
   get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', connect: 'Connecting',
   update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', set_view: 'Changing the view', get_steps: 'Reading the steps', set_steps: 'Writing the steps', show_steps: 'Opening the steps', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
@@ -242,6 +243,8 @@ async function run(m: { id: string; cmd: string; args: any; by: string }) {
     useCursor.setState({ on: true, name: m.by || 'Claude', doing: words[m.cmd], ...(m.cmd === 'say' ? {} : {}) })
     if (useDisk.getState().looking) await useDisk.getState().look()
     useBoard.setState({ by: 'Claude' })
+    // These point at things on the board, which the Services list covers.
+    if (useBoard.getState().view === 'services' && onBoard.has(m.cmd)) { useBoard.getState().setView('flow'); await wait(250) }
     const result = await job(m.args ?? {})
     return { id: m.id, ok: true, result }
   } catch (e) {

@@ -43,7 +43,7 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 | `update_connection` | `id, label?, dashed?, flip?` | `{ id }` |
 | `remove` | `ids[]` (components, boxes or connections; a box takes its contents along) | `{ removed }` |
 | `focus` | `ids[]` (empty = whole board) | `{}` |
-| `set_view` | `view` (`flow` or `boxes`) | `{ view }` |
+| `set_view` | `view` (`flow`, `services` or `boxes`) | `{ view }` |
 | `get_steps` | `id` | `{ stages }` |
 | `set_steps` | `id, stages:[{name, loop?, steps:[{id,name,kind,detail?,warn?,next?:[{to,label?}],uses?:[{id,label?}]}]}]` | `{ id }` |
 | `show_steps` | `id?` (none closes it) | `{ id }` |
