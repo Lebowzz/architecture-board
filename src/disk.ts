@@ -1,0 +1,131 @@
+import { create } from 'zustand'
+import { example } from './example'
+import { boardText, parseBoard, useBoard, type Board } from './store'
+
+export type FileRow = { name: string; modified: string }
+export type Version = { id: string; time: string; label: string; kind: 'auto' | 'named' | 'safety'; by: string; parts: number }
+export const windowId = Math.random().toString(36).slice(2, 10)
+
+class ApiError extends Error { constructor(message: string, public status: number, public latest?: any) { super(message) } }
+export async function api<T = any>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
+  let r: Response
+  try {
+    r = await fetch('/api/' + path, { method, keepalive, headers: { 'x-window': windowId, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
+  } catch { throw new ApiError('The local server is not running. Start Architecture board again; this window will then save.', 0) }
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) throw new ApiError(data.error ?? 'Something went wrong.', r.status, data.latest)
+  return data
+}
+const f = (name: string, rest = '') => `files/${encodeURIComponent(name)}${rest}`
+const plain = (b: Board) => { const { nodes, edges } = JSON.parse(boardText(b)); return { nodes, edges } }
+
+type Disk = {
+  name?: string; rev: number; files: FileRow[]; folder: string; versions: Version[]; state: 'saved' | 'saving' | 'failed'; problem?: string
+  /** An older version being looked at. Nothing is saved while it is open. */
+  looking?: Version
+  start(): Promise<void>
+  refresh(): Promise<void>
+  open(name: string): Promise<void>
+  make(name: string, board: Board): Promise<void>
+  rename(to: string): Promise<void>
+  remove(name: string): Promise<void>
+  flush(): Promise<void>
+  loadVersions(): Promise<void>
+  keep(label: string, by?: string): Promise<string>
+  look(v?: Version): Promise<void>
+  restore(id: string, by?: string): Promise<string>
+}
+let dirty = false, timer: ReturnType<typeof setTimeout> | undefined, running: Promise<void> | undefined, quiet = false
+const last = { get: () => { try { return localStorage.getItem('last-board') } catch { return null } }, set: (n: string) => { try { localStorage.setItem('last-board', n) } catch { /* fine */ } } }
+
+/** Puts a board on screen without treating it as an edit. */
+function show(b: Board) { quiet = true; useBoard.getState().show(b); useBoard.setState({ readOnly: false }); quiet = false; dirty = false }
+
+export const useDisk = create<Disk>((set, get) => ({
+  rev: 0, files: [], folder: '', versions: [], state: 'saved',
+  start: async () => {
+    await get().refresh()
+    const { files } = get(), want = new URLSearchParams(location.search).get('file') ?? last.get()
+    const pick = files.find((x) => x.name === want) ?? files[0]
+    if (pick) await get().open(pick.name)
+    else await get().make('Example', example())
+  },
+  refresh: async () => { const { files, folder } = await api('GET', 'files'); set({ files, folder }) },
+  open: async (name) => {
+    await get().flush()
+    const file = await api('GET', f(name))
+    show(parseBoard(JSON.stringify(file.board)))
+    set({ name: file.name, rev: file.rev, looking: undefined, state: 'saved', problem: undefined })
+    last.set(file.name)
+    document.title = `${file.name} – Architecture board`
+    await get().loadVersions()
+  },
+  make: async (name, board) => { await get().flush(); const file = await api('POST', 'files', { name, board: plain(board) }); await get().refresh(); await get().open(file.name) },
+  rename: async (to) => {
+    await get().flush()
+    const r = await api('PATCH', f(get().name!), { name: to })
+    set({ name: r.name }); last.set(r.name); document.title = `${r.name} – Architecture board`
+    await get().refresh()
+  },
+  remove: async (name) => {
+    if (name === get().name) await get().flush()
+    await api('DELETE', f(name)); await get().refresh()
+    if (name === get().name) { set({ name: undefined }); await get().start() }
+  },
+  flush: async () => {
+    clearTimeout(timer)
+    while (running) await running
+    const { name, rev, looking } = get()
+    if (!dirty || !name || looking) return
+    dirty = false
+    set({ state: 'saving' })
+    running = (async () => {
+      try {
+        const r = await api('PUT', f(name), { rev, board: plain(useBoard.getState()), by: useBoard.getState().by })
+        set({ rev: r.rev, state: dirty ? 'saving' : 'saved', problem: undefined })
+      } catch (e) {
+        const err = e as ApiError
+        if (err.status === 409 && err.latest) {
+          show(parseBoard(JSON.stringify(err.latest.board)))
+          set({ rev: err.latest.rev, state: 'saved' })
+          useBoard.getState().say('This board was changed in another window, so I loaded that. Your changes are in the version list.')
+          void get().loadVersions()
+        } else { dirty = true; set({ state: 'failed', problem: err.message }); clearTimeout(timer); timer = setTimeout(() => void get().flush().catch(() => {}), 3000); throw err }
+      } finally { running = undefined }
+    })()
+    await running
+  },
+  loadVersions: async () => { const n = get().name; if (n) { const r = await api('GET', f(n, '/versions')); if (get().name === n) set({ versions: r.versions }) } },
+  keep: async (label, by = 'You') => { await get().flush(); const r = await api('POST', f(get().name!, '/versions'), { label, by }); await get().loadVersions(); return r.id },
+  look: async (v) => {
+    if (!v) { const n = get().name; if (n) { set({ looking: undefined }); await get().open(n) } return }
+    if (!get().looking) await get().flush()
+    const old = await api('GET', f(get().name!, `/versions/${v.id}`))
+    set({ looking: v })
+    show(parseBoard(JSON.stringify(old.board)))
+    useBoard.setState({ readOnly: true })
+  },
+  restore: async (id, by = 'You') => {
+    if (!get().looking) await get().flush()
+    const r = await api('POST', f(get().name!, `/versions/${id}/restore`), { by })
+    show(parseBoard(JSON.stringify(r.board)))
+    set({ rev: r.rev, looking: undefined, state: 'saved' })
+    await get().loadVersions()
+    return r.restored
+  },
+}))
+
+useBoard.subscribe((s, p) => {
+  if (quiet || (s.nodes === p.nodes && s.edges === p.edges) || useDisk.getState().looking) return
+  // Selecting or measuring something is not an edit.
+  const same = s.nodes.length === p.nodes.length && s.edges.length === p.edges.length
+    && s.nodes.every((n, i) => { const o = p.nodes[i]; return n === o || (n.id === o.id && n.data === o.data && n.position === o.position && n.width === o.width && n.height === o.height && n.parentId === o.parentId) })
+    && s.edges.every((e, i) => { const o = p.edges[i]; return e === o || (e.id === o.id && e.data === o.data && e.source === o.source) })
+  if (same) return
+  dirty = true
+  if (useDisk.getState().state !== 'failed') useDisk.setState({ state: 'saving' })
+  clearTimeout(timer)
+  timer = setTimeout(() => void useDisk.getState().flush().then(() => useDisk.getState().loadVersions()).catch(() => {}), 700)
+})
+addEventListener('pagehide', () => void useDisk.getState().flush().catch(() => {}))
+addEventListener('beforeunload', (e) => { if (dirty) { void useDisk.getState().flush().catch(() => {}); e.preventDefault() } })

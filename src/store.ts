@@ -1,0 +1,327 @@
+import { create } from 'zustand'
+import type { Edge, Node, OnEdgesChange, OnNodesChange, XYPosition } from '@xyflow/react'
+import { H, W, areas, kindOf } from './kinds'
+
+export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
+export const statuses: { id: Status; name: string }[] = [
+  { id: 'keep', name: 'Keep' }, { id: 'rework', name: 'Rework' }, { id: 'drop', name: 'Drop' },
+  { id: 'new', name: 'New' }, { id: 'undecided', name: 'Undecided' },
+]
+export type Data = {
+  kind: string; label: string; detail?: string; notes?: string; status?: Status; color?: string
+  /** The project a component came from, once it has left it */
+  from?: string; fromColor?: string
+}
+export type BNode = Node<Data>
+export type BEdge = Edge<{ label?: string; dashed?: boolean }>
+export type Board = { nodes: BNode[]; edges: BEdge[] }
+
+export const HEADER = 44
+const GAP = 16
+/** Where the contents of a box may start. A project's name sits above it, an area's name inside it. */
+const top = (box: BNode) => (box.type === 'project' ? 20 : HEADER + 4)
+export const colors = ['#2456d6', '#0b7a53', '#d2460c', '#7a35c9', '#b3174d', '#0a7286', '#7c5a00', '#4a5060']
+
+export const uid = () => Math.random().toString(36).slice(2, 10)
+export const isBox = (n: BNode) => n.type !== 'part'
+export const size = (n: BNode) => ({ w: n.width ?? n.measured?.width ?? W, h: n.height ?? n.measured?.height ?? H })
+
+export function abs(nodes: BNode[], n: BNode): XYPosition {
+  let { x, y } = n.position
+  for (let p = nodes.find((m) => m.id === n.parentId); p; p = nodes.find((m) => m.id === p!.parentId)) { x += p.position.x; y += p.position.y }
+  return { x, y }
+}
+export function projectOf(nodes: BNode[], id?: string): BNode | undefined {
+  let n = nodes.find((m) => m.id === id)
+  while (n && n.type !== 'project') n = nodes.find((m) => m.id === n!.parentId)
+  return n
+}
+export function withInside(nodes: BNode[], ids: Iterable<string>): Set<string> {
+  const out = new Set(ids)
+  for (let grew = true; grew;) {
+    grew = false
+    for (const n of nodes) if (n.parentId && out.has(n.parentId) && !out.has(n.id)) { out.add(n.id); grew = true }
+  }
+  return out
+}
+/** React Flow needs a parent to come before what is inside it. */
+function sorted(nodes: BNode[]): BNode[] {
+  const out: BNode[] = []
+  const walk = (parent?: string) => { for (const n of nodes) if (n.parentId === parent) { out.push(n); walk(n.id) } }
+  walk(undefined)
+  return out
+}
+const z = (type?: string) => (type === 'part' ? 20 : type === 'area' ? 1 : 0)
+export const make = (type: 'part' | 'area' | 'project', data: Data, position: XYPosition, extra: Partial<BNode> = {}): BNode => ({
+  id: uid(), type, data, position, zIndex: z(type),
+  width: type === 'part' ? W : type === 'area' ? 400 : 860, height: type === 'part' ? H : type === 'area' ? 240 : 640,
+  ...(type === 'part' ? {} : { style: { pointerEvents: 'none' as const }, dragHandle: '.boxhead' }), ...extra,
+})
+
+/** The innermost box under a point. */
+export function boxAt(nodes: BNode[], p: XYPosition, not: Set<string> = new Set()): BNode | undefined {
+  return nodes.filter((n) => {
+    if (!isBox(n) || not.has(n.id)) return false
+    const a = abs(nodes, n), s = size(n)
+    return p.x >= a.x && p.x <= a.x + s.w && p.y >= a.y && p.y <= a.y + s.h
+  }).sort((a, b) => size(a).w * size(a).h - size(b).w * size(b).h)[0]
+}
+
+/** Makes a box big enough for what is in it, and pushes its neighbours along. */
+function grow(nodes: BNode[], id?: string): BNode[] {
+  const box = nodes.find((n) => n.id === id)
+  if (!box) return nodes
+  const { w, h } = size(box)
+  const kids = nodes.filter((n) => n.parentId === id)
+  const w2 = Math.max(w, ...kids.map((k) => k.position.x + size(k).w + GAP))
+  const h2 = Math.max(h, ...kids.map((k) => k.position.y + size(k).h + GAP))
+  if (w2 > w || h2 > h) {
+    const { x, y } = box.position
+    nodes = nodes.map((n) => {
+      if (n.id === id) return { ...n, width: w2, height: h2 }
+      if (n.parentId !== box.parentId) return n
+      const s = size(n), p = { ...n.position }
+      if (w2 > w && p.x >= x + w && p.y < y + h2 && p.y + s.h > y) p.x += w2 - w
+      if (h2 > h && p.y >= y + h && p.x < x + w2 && p.x + s.w > x) p.y += h2 - h
+      return { ...n, position: p }
+    })
+  }
+  return grow(nodes, box.parentId)
+}
+
+export function freeSpot(nodes: BNode[], box: BNode, w: number, h: number): XYPosition {
+  const kids = nodes.filter((n) => n.parentId === box.id), s = size(box)
+  for (let y = top(box); ; y += 20)
+    for (let x = 24; x === 24 || x + w <= s.w - GAP; x += 20)
+      if (!kids.some((k) => x < k.position.x + size(k).w + GAP && x + w + GAP > k.position.x && y < k.position.y + size(k).h + GAP && y + h + GAP > k.position.y)) return { x, y }
+}
+
+/** Puts nodes into a box at given absolute positions, remembering the project they left. */
+function settle(nodes: BNode[], spots: Map<string, XYPosition>, box: BNode | undefined): BNode[] {
+  const origin = box ? abs(nodes, box) : { x: 0, y: 0 }
+  const target = box && projectOf(nodes, box.id)
+  const moved = withInside(nodes, spots.keys())
+  const was = new Map(nodes.map((n) => [n.id, projectOf(nodes, n.id)]))
+  nodes = nodes.map((n) => {
+    if (!moved.has(n.id)) return n
+    const old = was.get(n.id)
+    let data = n.data
+    if (old && target && old.id !== target.id) {
+      data = { ...data, from: data.from ?? old.data.label, fromColor: data.fromColor ?? old.data.color }
+      if (data.from === target.data.label) data = { ...data, from: undefined, fromColor: undefined }
+    }
+    const spot = spots.get(n.id)
+    if (!spot) return { ...n, data }
+    const p = { x: spot.x - origin.x, y: spot.y - origin.y }
+    return { ...n, data, parentId: box?.id, position: box ? { x: Math.max(12, p.x), y: Math.max(top(box), p.y) } : p }
+  })
+  return sorted(grow(nodes, box?.id))
+}
+
+function clone(board: Board, ids: Set<string>, keepFrom = true): Board & { map: Map<string, string> } {
+  const all = withInside(board.nodes, ids)
+  const map = new Map([...all].map((id) => [id, uid()]))
+  return {
+    map,
+    nodes: board.nodes.filter((n) => all.has(n.id)).map((n) => ({
+      ...n, id: map.get(n.id)!, parentId: map.get(n.parentId ?? '') ?? n.parentId, selected: ids.has(n.id), dragging: false,
+      data: keepFrom ? { ...n.data } : { ...n.data, from: undefined, fromColor: undefined },
+    })),
+    edges: board.edges.filter((e) => all.has(e.source) && all.has(e.target)).map((e) => ({ ...e, id: uid(), selected: false, source: map.get(e.source)!, target: map.get(e.target)! })),
+  }
+}
+
+/** Reads a saved or imported board, and refuses anything that is not one. */
+export function parseBoard(text: string): Board {
+  const raw = JSON.parse(text)
+  if (!Array.isArray(raw?.nodes) || !Array.isArray(raw?.edges)) throw new Error('This file is not an architecture board.')
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
+  const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d)
+  const ids = new Set<string>()
+  let nodes: BNode[] = raw.nodes.map((n: any) => {
+    if (typeof n?.id !== 'string' || ids.has(n.id) || !['part', 'area', 'project'].includes(n.type)) throw new Error('This file has a component that cannot be read.')
+    ids.add(n.id)
+    const d = n.data ?? {}
+    const kind = n.type === 'part' ? kindOf(d.kind).id : n.type === 'area' ? (areas.some((a) => a.id === d.kind) ? d.kind : 'zone') : 'project'
+    const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined)
+    const node = make(n.type, {
+      kind, label: str(d.label) ?? 'Untitled', detail: str(d.detail), notes: str(d.notes), from: str(d.from), fromColor: hex(d.fromColor),
+      color: hex(d.color) ?? (n.type === 'project' ? colors[0] : undefined), status: statuses.find((s) => s.id === d.status)?.id,
+    }, { x: num(n.position?.x, 0), y: num(n.position?.y, 0) }, { id: n.id, parentId: str(n.parentId) })
+    if (n.type !== 'part') { node.width = num(n.width, node.width!); node.height = num(n.height, node.height!) }
+    return node
+  })
+  nodes = nodes.map((n) => (n.parentId && !nodes.some((m) => m.id === n.parentId && isBox(m)) ? { ...n, parentId: undefined } : n))
+  const order = sorted(nodes)
+  if (order.length !== nodes.length) throw new Error('This file has components nested inside each other in a loop.')
+  const edges: BEdge[] = raw.edges.filter((e: any) => ids.has(e?.source) && ids.has(e?.target)).map((e: any) => ({
+    id: uid(), type: 'link', source: e.source, target: e.target, zIndex: 5, data: { label: str(e.data?.label), dashed: !!e.data?.dashed },
+  }))
+  return { nodes: order, edges }
+}
+export const boardText = ({ nodes, edges }: Board) => JSON.stringify({
+  app: 'architecture-board', version: 1,
+  nodes: nodes.map((n) => ({ id: n.id, type: n.type, parentId: n.parentId, position: n.position, width: n.width, height: n.height, data: n.data })),
+  edges: edges.map((e) => ({ source: e.source, target: e.target, data: e.data })),
+}, null, 1)
+
+
+type State = Board & {
+  past: Board[]; future: Board[]; mode: 'move' | 'copy'; dropOn?: string; toast?: { text: string; undo?: boolean; n: number }; readOnly?: boolean; by: 'You' | 'Claude'
+  onNodesChange: OnNodesChange<BNode>
+  onEdgesChange: OnEdgesChange<BEdge>
+  remember(): void
+  undo(): void
+  redo(): void
+  setMode(m: 'move' | 'copy'): void
+  setDropOn(id?: string): void
+  say(text: string, undo?: boolean): void
+  hush(): void
+  select(ids: string[], edge?: string): void
+  add(kind: string, at: XYPosition, isArea: boolean): string
+  addInto(boxId: string | undefined, kind: string, isArea: boolean): string
+  addProject(name?: string, color?: string): string
+  drop(ids: string[], copy: boolean): void
+  send(ids: string[], boxId: string, copy: boolean): string[]
+  patch(id: string, data: Partial<Data>): void
+  connect(source: string, target: string): string | undefined
+  patchEdge(id: string, data: Partial<NonNullable<BEdge['data']>>): void
+  flip(id: string): void
+  remove(nodeIds: string[], edgeIds: string[]): void
+  duplicate(ids: string[]): void
+  /** Shows a board that is already on disk. Nothing to undo. */
+  show(b: Board): void
+  /** Replaces the board as an edit that can be undone. */
+  replace(b: Board, text: string): void
+}
+
+let lastPatch = ''
+export const useBoard = create<State>((set, get) => {
+  const now = (): Board => ({ nodes: get().nodes, edges: get().edges })
+  const remember = () => { lastPatch = ''; set((s) => ({ past: [...s.past.slice(-79), { nodes: s.nodes, edges: s.edges }], future: [] })) }
+  /** One undo step per field being typed in, not per letter. */
+  const rememberTyping = (key: string) => { if (lastPatch !== key) { remember(); lastPatch = key } }
+  const only = (nodes: BNode[], ids: Set<string>) => nodes.map((n) => (!!n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) }))
+  return {
+    nodes: [], edges: [], past: [], future: [], mode: 'move', by: 'You',
+    onNodesChange: (c) => set((s) => ({ nodes: c.applyTo(s.nodes) })),
+    onEdgesChange: (c) => set((s) => ({ edges: c.applyTo(s.edges) })),
+    remember,
+    undo: () => { lastPatch = ''; set((s) => (s.past.length ? { ...s.past.at(-1)!, past: s.past.slice(0, -1), future: [now(), ...s.future], toast: undefined } : s)) },
+    redo: () => { lastPatch = ''; set((s) => (s.future.length ? { ...s.future[0], future: s.future.slice(1), past: [...s.past, now()], toast: undefined } : s)) },
+    setMode: (mode) => set({ mode }),
+    setDropOn: (dropOn) => { if (get().dropOn !== dropOn) set({ dropOn }) },
+    say: (text, undo) => set({ toast: { text, undo, n: Date.now() } }),
+    hush: () => set({ toast: undefined }),
+    select: (ids, edge) => { const want = new Set(ids); set((s) => ({ nodes: only(s.nodes, want), edges: s.edges.map((e) => ({ ...e, selected: e.id === edge })) })) },
+    add: (kind, at, isArea) => {
+      remember()
+      const { nodes, edges } = now()
+      const name = isArea ? areas.find((a) => a.id === kind)!.name : kindOf(kind).name
+      const n = make(isArea ? 'area' : 'part', { kind, label: name }, at)
+      const s = size(n), p = { x: at.x - s.w / 2, y: at.y - (isArea ? 20 : s.h / 2) }
+      const box = boxAt(nodes, at)
+      const next = settle([...nodes, { ...n, position: p }], new Map([[n.id, p]]), box)
+      set({ nodes: only(next, new Set([n.id])), edges: edges.map((e) => ({ ...e, selected: false })) })
+      return n.id
+    },
+    addInto: (boxId, kind, isArea) => {
+      const { nodes } = now(), box = nodes.find((n) => n.id === boxId)
+      const w = isArea ? 400 : W, h = isArea ? 240 : H
+      if (!box) {
+        const right = Math.max(0, ...nodes.filter((n) => !n.parentId).map((n) => n.position.x + size(n).w + 60))
+        return get().add(kind, { x: right + w / 2, y: isArea ? 20 : h / 2 }, isArea)
+      }
+      const spot = freeSpot(nodes, box, w, h), o = abs(nodes, box)
+      remember()
+      const n = make(isArea ? 'area' : 'part', { kind, label: isArea ? areas.find((a) => a.id === kind)!.name : kindOf(kind).name }, { x: 0, y: 0 })
+      set({ nodes: only(settle([...nodes, n], new Map([[n.id, { x: spot.x + o.x, y: spot.y + o.y }]]), box), new Set([n.id])) })
+      return n.id
+    },
+    addProject: (name = 'New project', color) => {
+      remember()
+      const { nodes } = now()
+      const roots = nodes.filter((n) => n.type === 'project')
+      const x = Math.max(0, ...roots.map((r) => r.position.x + size(r).w + 60))
+      const used = new Set(roots.map((r) => r.data.color))
+      const n = make('project', { kind: 'project', label: name, color: color ?? colors.find((c) => !used.has(c)) ?? colors[0] }, { x, y: 0 })
+      set({ nodes: only([...nodes, n], new Set([n.id])) })
+      return n.id
+    },
+    drop: (ids, copy) => {
+      // `remember` ran when the drag began, so the last past board holds where everything started.
+      const { nodes, edges } = now(), before = get().past.at(-1)
+      const moving = new Set(ids)
+      const tops = nodes.filter((n) => moving.has(n.id) && n.type !== 'project' && !moving.has(n.parentId ?? ''))
+      set({ dropOn: undefined })
+      if (!tops.length || !before) return
+      const inside = withInside(nodes, ids)
+      const lead = tops[0], a = abs(nodes, lead), s = size(lead)
+      const box = boxAt(nodes, { x: a.x + s.w / 2, y: a.y + (lead.type === 'area' ? 20 : s.h / 2) }, inside)
+      const spots = new Map(tops.map((n) => [n.id, abs(nodes, n)]))
+      const crossed = projectOf(nodes, lead.id)?.id !== projectOf(nodes, box?.id)?.id
+      const what = tops.length === 1 ? lead.data.label : `${tops.length} components`
+      const where = box ? projectOf(nodes, box.id)?.data.label ?? box.data.label : 'the open canvas'
+      if (copy && crossed) {
+        const c = clone(before, new Set(tops.map((n) => n.id)))
+        const base = [...only(before.nodes, new Set()), ...c.nodes]
+        const next = settle(base, new Map([...spots].map(([id, p]) => [c.map.get(id)!, p])), before.nodes.find((n) => n.id === box?.id))
+        set({ nodes: next, edges: [...edges, ...c.edges] })
+        get().say(`Copied ${what} to ${where}`, true)
+      } else {
+        set({ nodes: settle(nodes, spots, box) })
+        if (crossed) get().say(`Moved ${what} to ${where}`, true)
+      }
+    },
+    send: (ids, boxId, copy) => {
+      remember()
+      const board = now(), chosen = new Set(ids)
+      let tops = board.nodes.filter((n) => chosen.has(n.id) && !withInside(board.nodes, [...chosen].filter((i) => i !== n.id)).has(n.id)).map((n) => n.id)
+      let nodes = board.nodes, edges = board.edges
+      if (copy) { const c = clone(board, new Set(tops)); nodes = [...only(nodes, new Set()), ...c.nodes]; edges = [...edges, ...c.edges]; tops = tops.map((t) => c.map.get(t)!) }
+      const moving = new Set(tops)
+      for (const id of tops) {
+        const box = nodes.find((n) => n.id === boxId)!, n = nodes.find((m) => m.id === id)!
+        const others = nodes.filter((m) => !moving.has(m.id)), s = size(n)
+        const spot = freeSpot(others, box, s.w, s.h), o = abs(nodes, box)
+        nodes = settle(nodes, new Map([[id, { x: spot.x + o.x, y: spot.y + o.y }]]), box)
+        moving.delete(id)
+      }
+      const name = nodes.find((n) => n.id === boxId)!.data.label
+      set({ nodes, edges })
+      get().say(`${copy ? 'Copied' : 'Moved'} ${tops.length === 1 ? nodes.find((n) => n.id === tops[0])!.data.label : `${tops.length} components`} to ${name}`, true)
+      return tops
+    },
+    patch: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)) })) },
+    connect: (source, target) => {
+      if (source === target || get().edges.some((e) => e.source === source && e.target === target)) return undefined
+      remember()
+      const id = uid()
+      set((s) => ({ nodes: only(s.nodes, new Set()), edges: [...s.edges.map((e) => ({ ...e, selected: false })), { id, type: 'link', source, target, zIndex: 5, data: {}, selected: true }] }))
+      return id
+    },
+    patchEdge: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => ({ edges: s.edges.map((e) => (e.id === id ? { ...e, data: { ...e.data, ...data } } : e)) })) },
+    flip: (id) => { remember(); set((s) => ({ edges: s.edges.map((e) => (e.id === id ? { ...e, source: e.target, target: e.source } : e)) })) },
+    remove: (nodeIds, edgeIds) => {
+      if (!nodeIds.length && !edgeIds.length) return
+      remember()
+      const { nodes, edges } = now(), gone = withInside(nodes, nodeIds), cut = new Set(edgeIds)
+      set({ nodes: nodes.filter((n) => !gone.has(n.id)), edges: edges.filter((e) => !cut.has(e.id) && !gone.has(e.source) && !gone.has(e.target)) })
+      const lead = nodes.find((n) => n.id === nodeIds[0]), extra = gone.size - nodeIds.length
+      get().say(!lead ? 'Removed the connection' : nodeIds.length > 1 ? `Removed ${gone.size} components` : `Removed ${lead.data.label}${extra ? ` and the ${extra} inside it` : ''}`, true)
+    },
+    duplicate: (ids) => {
+      const board = now(), chosen = board.nodes.filter((n) => ids.includes(n.id) && n.type !== 'project')
+      if (!chosen.length) return
+      remember()
+      const c = clone(board, new Set(chosen.map((n) => n.id)))
+      const heads = new Set(c.nodes.filter((n) => n.selected).map((n) => n.id))
+      let nodes = [...only(board.nodes, new Set()), ...c.nodes.map((n) => (heads.has(n.id) ? { ...n, position: { x: n.position.x + 28, y: n.position.y + 28 } } : n))]
+      for (const p of new Set(chosen.map((n) => n.parentId))) nodes = grow(nodes, p)
+      set({ nodes: sorted(nodes), edges: [...board.edges, ...c.edges] })
+    },
+    show: (b) => { lastPatch = ''; set({ ...b, past: [], future: [], toast: undefined }) },
+    replace: (b, text) => { remember(); set({ ...b }); get().say(text, true) },
+  }
+})
+

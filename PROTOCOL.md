@@ -1,0 +1,60 @@
+# How the app, the local server and the MCP talk
+
+Everything runs on this computer. Nothing is sent anywhere else.
+
+```
+Claude --stdio--> mcp/index.mjs --WebSocket--> server/index.mjs --WebSocket--> the open app window
+                                                    |
+                                              files on disk
+```
+
+## Finding the server
+
+- Data folder: `ARCHBOARD_HOME`, or `<user home>/ArchitectureBoard`.
+- While running, the server keeps `<data folder>/.server.json`: `{ "port": 4777, "token": "...", "pid": 123, "version": "1.0.0" }`. A leftover file may point to a server that is gone, so always test the connection.
+- Health check: `GET http://127.0.0.1:<port>/api/health` returns `{ "app": "architecture-board", "version", "windows": <open app windows>, "pid" }`.
+- Start: `node server/index.mjs` (add `--open` to open an app window too). It picks another port if 4777 is taken. If a server already runs for the same data folder, it does not start a second one: with `--open` it opens a window on the running one, then exits.
+- Open a window on a running server: `POST /api/open-window` with header `x-token: <token>`.
+
+## Controller socket
+
+`ws://127.0.0.1:<port>/ws?role=controller&token=<token>&name=Claude`
+
+Send `{ "id": "1", "cmd": "add_component", "args": { ... } }`.
+Get `{ "id": "1", "ok": true, "result": { ... } }` or `{ "id": "1", "ok": false, "error": "plain sentence", "code": "no_window" }`.
+`code` is `no_window` (no app window is open), `bad_args`, `not_found`, `timeout` or `failed`. Commands run one at a time, in order. Each takes about a second because the person sees a cursor do it. The server gives up after 60 s.
+
+## Commands
+
+Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `keep`, `rework`, `drop`, `new`, `undecided`, or `""` to clear.
+
+| cmd | args | result |
+|---|---|---|
+| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color}], areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,status,in,project,from}], connections:[{id,from,to,label,dashed}] }` |
+| `list_kinds` | | `{ components:[{kind,name,category,hint}], areas:[{kind,name,hint}] }` |
+| `add_component` | `kind, name, detail?, notes?, status?, in?` (box id) | `{ id }` |
+| `add_area` | `kind, name, in?` | `{ id }` |
+| `add_project` | `name, color?` (`#rrggbb`) | `{ id }` |
+| `update` | `id, name?, detail?, notes?, status?, kind?, color?` | `{ id }` |
+| `move` | `ids[], to` (box id), `copy?` | `{ ids[] }` (new ids when copied) |
+| `connect` | `from, to, label?, dashed?` | `{ id }` |
+| `update_connection` | `id, label?, dashed?, flip?` | `{ id }` |
+| `remove` | `ids[]` (components, boxes or connections; a box takes its contents along) | `{ removed }` |
+| `focus` | `ids[]` (empty = whole board) | `{}` |
+| `say` | `text` (shown beside the cursor) | `{}` |
+| `undo`, `redo` | | `{ done: boolean }` |
+| `screenshot` | `project?` (id) | `{ png: "<base64>", width, height }` |
+| `list_files` | | `{ current, folder, files:[{name,modified}] }` |
+| `open_file` | `name` | `{ name }` |
+| `new_file` | `name, example?` (boolean) | `{ name }` |
+| `save_version` | `label` | `{ id }` |
+| `list_versions` | | `{ versions:[{id,time,label,kind,by}] }` (`kind`: `auto`, `named`, `safety`) |
+| `restore_version` | `id` | `{ restored }` (the current state is kept as a version first) |
+
+## Details
+
+- Without `in`, a new component or area goes on the open canvas, to the right of everything.
+- `undo` steps back through all changes made in the window, the person's as well as Claude's.
+- `new_file` opens the new board and refuses a name that is taken.
+- `from` on a component is the project it came from, if it was moved or copied from another one.
+- Every command needs an open window. When the person presses Stop, commands fail with `failed` until they press Resume.

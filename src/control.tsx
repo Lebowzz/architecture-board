@@ -1,0 +1,262 @@
+// Lets Claude work on the board through the local server, with a cursor the person can follow.
+import { create } from 'zustand'
+import type { ReactFlowInstance } from '@xyflow/react'
+import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
+import { abs, boxAt, freeSpot, isBox, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data } from './store'
+import { useDisk, windowId } from './disk'
+import { example } from './example'
+import { picture } from './picture'
+
+export const stage: { flow?: ReactFlowInstance<BNode, BEdge> } = {}
+type Cursor = { on: boolean; x: number; y: number; name: string; doing: string; says?: string; press: boolean; carry?: string; stopped: boolean }
+export const useCursor = create<Cursor>(() => ({ on: false, x: innerWidth / 2, y: innerHeight / 2, name: 'Claude', doing: '', press: false, stopped: false }))
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+class Refuse extends Error { constructor(message: string, public code = 'bad_args') { super(message) } }
+const check = () => { if (useCursor.getState().stopped) throw new Refuse('The person pressed Stop in the app. Ask them before going on; they can press Resume.', 'failed') }
+
+async function glide(x: number, y: number) {
+  check()
+  const c = useCursor.getState(), far = Math.hypot(x - c.x, y - c.y)
+  useCursor.setState({ x, y })
+  await wait(Math.min(620, 180 + far * 0.6))
+  check()
+}
+async function press() { useCursor.setState({ press: true }); await wait(130); useCursor.setState({ press: false }) }
+const center = (r: DOMRect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 })
+async function toElement(el: Element | null | undefined, click = true) {
+  if (!el) return
+  el.scrollIntoView({ block: 'nearest' })
+  const p = center(el.getBoundingClientRect())
+  await glide(p.x, p.y)
+  if (click) await press()
+}
+const nodesNow = () => useBoard.getState().nodes
+const rect = (id: string) => { const n = nodesNow().find((m) => m.id === id)!; return { ...abs(nodesNow(), n), ...size(n) } }
+type R = { x: number; y: number; w: number; h: number }
+/** Moves the view only when something is off screen or too small to follow. */
+async function show(rs: R[], always = false) {
+  const flow = stage.flow, pane = document.querySelector('.react-flow')?.getBoundingClientRect()
+  if (!flow || !pane || !rs.length) return
+  const x = Math.min(...rs.map((r) => r.x)), y = Math.min(...rs.map((r) => r.y)), x2 = Math.max(...rs.map((r) => r.x + r.w)), y2 = Math.max(...rs.map((r) => r.y + r.h))
+  const a = flow.flowToScreenPosition({ x, y }), b = flow.flowToScreenPosition({ x: x2, y: y2 })
+  const seen = a.x > pane.left + 20 && a.y > pane.top + 50 && b.x < pane.right - 20 && b.y < pane.bottom - 20
+  if (seen && flow.getZoom() > 0.3 && !always) return
+  const ms = document.hidden ? 0 : 450
+  const zoom = Math.min(1, (pane.width - 80) / (x2 - x), (pane.height - 120) / (y2 - y))
+  void flow.setCenter((x + x2) / 2, (y + y2) / 2, { zoom: Math.max(0.1, zoom), duration: ms })
+  await wait(ms + 60)
+}
+async function toPoint(p: { x: number; y: number }) { const s = stage.flow?.flowToScreenPosition(p); if (s) await glide(s.x, s.y) }
+async function toNode(id: string) { const r = rect(id); await toPoint({ x: r.x + r.w / 2, y: isBox(nodesNow().find((n) => n.id === id)!) ? r.y + 18 : r.y + r.h / 2 }) }
+
+const text = (v: unknown, what: string, max = 4000) => { if (typeof v !== 'string' || v.length > max) throw new Refuse(`${what} must be text of up to ${max} characters.`); return v }
+const need = (v: unknown, what: string) => { const t = text(v, what, 200).trim(); if (!t) throw new Refuse(`${what} is missing.`); return t }
+const node = (id: unknown) => { const n = nodesNow().find((m) => m.id === id); if (!n) throw new Refuse(`There is nothing on the board with the id ${String(id)}. Call get_board for current ids.`, 'not_found'); return n }
+const box = (id: unknown) => { const n = node(id); if (!isBox(n)) throw new Refuse(`${n.data.label} is a component. Choose a project or an area.`); return n }
+const link = (id: unknown) => useBoard.getState().edges.find((e) => e.id === id)
+const idList = (v: unknown, min = 1) => { if (!Array.isArray(v) || v.length < min || v.some((x) => typeof x !== 'string')) throw new Refuse('ids must be a list of ids.'); return [...new Set(v as string[])] }
+const color = (v: unknown) => { if (typeof v !== 'string' || !/^#[0-9a-f]{6}$/i.test(v)) throw new Refuse('color must look like #2456d6.'); return v }
+const kindName = (v: unknown, area: boolean) => { const all = area ? areas : kinds; if (!all.some((k) => k.id === v)) throw new Refuse(`There is no ${area ? 'area' : 'component'} kind “${String(v)}”. Use one of: ${all.map((k) => k.id).join(', ')}.`); return v as string }
+function details(a: any): Partial<Data> {
+  const d: Partial<Data> = {}
+  if (a.name !== undefined) d.label = need(a.name, 'name')
+  if (a.detail !== undefined) d.detail = text(a.detail, 'detail', 300)
+  if (a.notes !== undefined) d.notes = text(a.notes, 'notes')
+  if (a.status !== undefined) { if (a.status !== '' && !statuses.some((s) => s.id === a.status)) throw new Refuse('status must be keep, rework, drop, new, undecided or empty.'); d.status = a.status || undefined }
+  return d
+}
+
+async function add(a: any, isArea: boolean) {
+  const kind = kindName(a.kind, isArea), d = { ...details(a), label: need(a.name, 'name') }, S = useBoard.getState
+  const into = a.in !== undefined ? box(a.in) : undefined
+  await toElement(document.querySelector(`[data-kind="${kind}"][data-area="${isArea}"]`))
+  useCursor.setState({ carry: isArea ? 'area' : kind })
+  const w = isArea ? 400 : W, h = isArea ? 240 : H
+  if (into) {
+    const spot = freeSpot(nodesNow(), into, w, h), o = abs(nodesNow(), into), r = { x: o.x + spot.x, y: o.y + spot.y, w, h }
+    await show([{ ...r, x: r.x - 60, y: r.y - 60, w: w + 120, h: h + 120 }])
+    S().setDropOn(into.id)
+    await toPoint({ x: r.x + w / 2, y: r.y + (isArea ? 18 : h / 2) })
+  }
+  useCursor.setState({ carry: undefined }); S().setDropOn(undefined)
+  const id = S().addInto(into?.id, kind, isArea)
+  await press()
+  if (!into) await show([rect(id)])
+  S().patch(id, d)
+  return { id }
+}
+
+const commands: Record<string, (a: any) => Promise<unknown>> = {
+  get_board: async (a) => {
+    const { nodes, edges } = useBoard.getState(), only = a.project === undefined ? undefined : node(a.project)
+    if (only && only.type !== 'project') throw new Refuse('project must be the id of a project.')
+    const some = nodes.filter((n) => !only || projectOf(nodes, n.id)?.id === only.id), ids = new Set(some.map((n) => n.id))
+    return {
+      file: useDisk.getState().name,
+      projects: some.filter((n) => n.type === 'project').map((n) => ({ id: n.id, name: n.data.label, color: n.data.color })),
+      areas: some.filter((n) => n.type === 'area').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, in: n.parentId })),
+      components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, status: n.data.status, in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
+      connections: edges.filter((e) => ids.has(e.source) || ids.has(e.target)).map((e) => ({ id: e.id, from: e.source, to: e.target, label: e.data?.label, dashed: !!e.data?.dashed })),
+    }
+  },
+  list_kinds: async () => ({
+    components: kinds.map((k) => ({ kind: k.id, name: k.name, category: categories.find((c) => c.id === k.cat)!.name, hint: k.hint })),
+    areas: areas.map((k) => ({ kind: k.id, name: k.name, hint: k.hint })),
+  }),
+  add_component: (a) => add(a, false),
+  add_area: (a) => add(a, true),
+  add_project: async (a) => {
+    const name = need(a.name, 'name'), c = a.color === undefined ? undefined : color(a.color)
+    await toElement(document.querySelector('[data-do="add-project"]'))
+    const id = useBoard.getState().addProject(name, c)
+    await show([rect(id)], true)
+    return { id }
+  },
+  update: async (a) => {
+    const n = node(a.id), d = details(a)
+    if (a.kind !== undefined) { if (n.type === 'project') throw new Refuse('A project has no kind.'); d.kind = kindName(a.kind, n.type === 'area') }
+    if (a.color !== undefined) { if (n.type !== 'project') throw new Refuse('Only a project has its own color.'); d.color = color(a.color) }
+    if (!Object.keys(d).length) throw new Refuse('Say what to change.')
+    await show([rect(n.id)]); await toNode(n.id); await press()
+    useBoard.getState().select([n.id])
+    useBoard.getState().patch(n.id, d)
+    return { id: n.id }
+  },
+  move: async (a) => {
+    const ids = idList(a.ids).map((i) => node(i)), to = box(a.to), S = useBoard.getState
+    for (const n of ids) {
+      if (n.type === 'project') throw new Refuse('A project cannot go inside something else.')
+      if (withInside(nodesNow(), [n.id]).has(to.id)) throw new Refuse(`${n.data.label} cannot go inside itself.`)
+    }
+    const f = rect(ids[0].id), t = rect(to.id), s = freeSpot(nodesNow().filter((n) => n.id !== ids[0].id), to, f.w, f.h)
+    const land = { x: t.x + s.x, y: t.y + s.y, w: f.w, h: f.h }
+    await show([f, land]); await toNode(ids[0].id); await press()
+    useCursor.setState({ carry: ids[0].type === 'part' ? ids[0].data.kind : 'area' }); S().setDropOn(to.id)
+    await toPoint({ x: land.x + land.w / 2, y: land.y + (ids[0].type === 'part' ? land.h / 2 : 18) })
+    useCursor.setState({ carry: undefined }); S().setDropOn(undefined)
+    const out = S().send(ids.map((n) => n.id), to.id, !!a.copy)
+    await press()
+    return { ids: out }
+  },
+  connect: async (a) => {
+    const f = node(a.from), t = node(a.to)
+    if (isBox(f) || isBox(t)) throw new Refuse('Only components can be connected, not projects or areas.')
+    const label = a.label === undefined ? undefined : text(a.label, 'label', 120)
+    if (f.id === t.id) throw new Refuse('A component cannot connect to itself.')
+    if (useBoard.getState().edges.some((e) => e.source === f.id && e.target === t.id)) throw new Refuse('These two are already connected in that direction.')
+    await show([rect(f.id), rect(t.id)]); await toNode(f.id); await press(); await toNode(t.id); await press()
+    const id = useBoard.getState().connect(f.id, t.id)!
+    if (label || a.dashed) useBoard.getState().patchEdge(id, { label, dashed: !!a.dashed })
+    return { id }
+  },
+  update_connection: async (a) => {
+    const e = link(a.id); if (!e) throw new Refuse('There is no connection with that id. Call get_board for current ids.', 'not_found')
+    const d: { label?: string; dashed?: boolean } = {}
+    if (a.label !== undefined) d.label = text(a.label, 'label', 120)
+    if (a.dashed !== undefined) d.dashed = !!a.dashed
+    await show([rect(e.source), rect(e.target)]); await toNode(e.source)
+    useBoard.getState().select([], e.id)
+    if (Object.keys(d).length) useBoard.getState().patchEdge(e.id, d)
+    if (a.flip) useBoard.getState().flip(e.id)
+    return { id: e.id }
+  },
+  remove: async (a) => {
+    const ids = idList(a.ids), edges = ids.filter((i) => link(i)), nodes = ids.filter((i) => !link(i)).map((i) => node(i).id)
+    const first = nodes[0] ?? link(edges[0])!.source
+    await show([rect(first)]); await toNode(first); await press()
+    const before = useBoard.getState().nodes.length + useBoard.getState().edges.length
+    useBoard.getState().remove(nodes, edges)
+    return { removed: before - useBoard.getState().nodes.length - useBoard.getState().edges.length }
+  },
+  focus: async (a) => {
+    const ids = idList(a.ids ?? [], 0).map((i) => node(i).id)
+    await show((ids.length ? ids : nodesNow().filter((n) => !n.parentId).map((n) => n.id)).map(rect), true)
+    if (ids.length) { useBoard.getState().select(ids.filter((i) => node(i).type === 'part')); await toNode(ids[0]) }
+    return {}
+  },
+  say: async (a) => { const t = text(a.text, 'text', 400); useCursor.setState({ says: t }); await wait(Math.min(2500, 500 + t.length * 18)); return {} },
+  undo: async () => { const done = useBoard.getState().past.length > 0; await toElement(document.querySelector('[data-do="undo"]')); useBoard.getState().undo(); return { done } },
+  redo: async () => { const done = useBoard.getState().future.length > 0; await toElement(document.querySelector('[data-do="redo"]')); useBoard.getState().redo(); return { done } },
+  screenshot: async (a) => {
+    if (a.project !== undefined && node(a.project).type !== 'project') throw new Refuse('project must be the id of a project.')
+    const p = await picture(a.project, 1800)
+    return { png: p.url.slice(p.url.indexOf(',') + 1), width: p.width, height: p.height }
+  },
+  list_files: async () => { await useDisk.getState().refresh(); const { files, folder, name } = useDisk.getState(); return { current: name, folder, files } },
+  open_file: async (a) => { await toElement(document.querySelector('[data-do="files"]')); await useDisk.getState().open(need(a.name, 'name')); await fit(); return { name: useDisk.getState().name } },
+  new_file: async (a) => { await toElement(document.querySelector('[data-do="files"]')); await useDisk.getState().make(need(a.name, 'name'), a.example ? example() : { nodes: [], edges: [] }); await fit(); return { name: useDisk.getState().name } },
+  save_version: async (a) => { const label = need(a.label, 'label'); await toElement(document.querySelector('[data-do="versions"]')); return { id: await useDisk.getState().keep(label, 'Claude') } },
+  list_versions: async () => { await useDisk.getState().flush(); await useDisk.getState().loadVersions(); return { versions: useDisk.getState().versions } },
+  restore_version: async (a) => { await toElement(document.querySelector('[data-do="versions"]')); return { restored: await useDisk.getState().restore(need(a.id, 'id'), 'Claude') } },
+}
+const words: Record<string, string> = {
+  get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', connect: 'Connecting',
+  update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
+  save_version: 'Saving a version', list_versions: 'Reading versions', restore_version: 'Going back to a version',
+}
+/** Fits the whole board in the window. */
+export async function fit() { await wait(60); await show(nodesNow().filter((n) => !n.parentId).map((n) => rect(n.id)), true) }
+
+let rest: ReturnType<typeof setTimeout>
+async function run(m: { id: string; cmd: string; args: any; by: string }) {
+  clearTimeout(rest)
+  try {
+    check()
+    const job = Object.hasOwn(commands, m.cmd) ? commands[m.cmd] : undefined
+    if (!job) throw new Refuse(`The app does not know the command ${m.cmd}.`)
+    useCursor.setState({ on: true, name: m.by || 'Claude', doing: words[m.cmd], ...(m.cmd === 'say' ? {} : {}) })
+    if (useDisk.getState().looking) await useDisk.getState().look()
+    useBoard.setState({ by: 'Claude' })
+    const result = await job(m.args ?? {})
+    return { id: m.id, ok: true, result }
+  } catch (e) {
+    const err = e as Error & { code?: string; status?: number }
+    if (!(e instanceof Refuse) && err.status === undefined) console.error(e)
+    return { id: m.id, ok: false, error: err.message || 'That did not work.', code: err.code ?? (err.status === 404 ? 'not_found' : err.status === 400 ? 'bad_args' : 'failed') }
+  } finally {
+    useCursor.setState({ carry: undefined, press: false }); useBoard.getState().setDropOn(undefined)
+    // Save under Claude's name before the person's next edit is counted as theirs.
+    await useDisk.getState().flush().catch(() => {})
+    useBoard.setState({ by: 'You' })
+    rest = setTimeout(() => useCursor.setState({ on: false, says: undefined }), 6000)
+  }
+}
+
+export function listen() {
+  const ws = new WebSocket(`ws://${location.host}/ws?role=app&window=${windowId}`)
+  let line = Promise.resolve()
+  ws.onopen = () => { if (document.hasFocus()) ws.send('{"event":"focus"}'); void useDisk.getState().flush().catch(() => {}) }
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data)
+    if (m.event === 'changed') {
+      // Another window saved this same board. If nothing is waiting here, just show the new state.
+      const d = useDisk.getState()
+      if (m.name.toLowerCase() === d.name?.toLowerCase() && d.state === 'saved' && !d.looking) void d.open(d.name!)
+    } else if (m.cmd) line = line.then(async () => { const r = await run(m); if (ws.readyState === 1) ws.send(JSON.stringify(r)) })
+  }
+  ws.onclose = () => setTimeout(listen, 1500)
+  const focus = () => { if (ws.readyState === 1) ws.send('{"event":"focus"}') }
+  addEventListener('focus', focus)
+  ws.addEventListener('close', () => removeEventListener('focus', focus))
+}
+
+export function ClaudeCursor() {
+  const c = useCursor()
+  if (!c.on && !c.stopped) return null
+  return (
+    <>
+      {c.on && <div className={`cursor ${c.press ? 'press' : ''}`} style={{ transform: `translate(${c.x}px,${c.y}px)` }} aria-hidden="true">
+        <i /><svg width="26" height="30" viewBox="0 0 26 30"><path d="M2 2l20 11-9 3-4 10z" fill="#c4532d" stroke="#fff" strokeWidth="2.4" strokeLinejoin="round" /></svg>
+        <span className="tag">{c.name}</span>
+        {c.carry && (c.carry === 'area' ? <div className="ghost area" /> : <div className="ghost"><Shape kind={kindOf(c.carry)} /></div>)}
+        {c.says && <p className="bubble">{c.says}</p>}
+      </div>}
+      <div className="working" role="status">
+        {c.stopped ? <><span>{c.name} is stopped</span><button className="solid" onClick={() => useCursor.setState({ stopped: false })}>Resume</button></>
+          : <><span>{c.name}: {c.doing}</span><button className="solid" onClick={() => useCursor.setState({ stopped: true, says: undefined })}>Stop</button></>}
+      </div>
+    </>
+  )
+}
+export { boxAt }

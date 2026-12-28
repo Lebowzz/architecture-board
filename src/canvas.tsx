@@ -1,0 +1,87 @@
+import { Fragment, memo, type CSSProperties } from 'react'
+import { EdgeLabelRenderer, Handle, NodeResizer, Position, getBezierPath, useInternalNode, useViewportStore, type EdgeProps, type NodeProps } from '@xyflow/react'
+import { AreaIcon, H, Shape, W, kindOf } from './kinds'
+import { statuses, useBoard, type BEdge, type BNode } from './store'
+
+/** Lets long names like get_query_guide break after the underscore. */
+const Breakable = ({ text }: { text: string }) => text.split(/(?<=[_/.])/).map((p, i) => <Fragment key={i}>{i > 0 && <wbr />}{p}</Fragment>)
+
+/** What to keep bright: the selected component or link and everything it touches. */
+export function useDim(id: string, edge = false) {
+  return useBoard((s) => {
+    const parts = s.nodes.filter((n) => n.selected && n.type === 'part'), link = s.edges.find((e) => e.selected)
+    if (parts.length !== 1 && !link) return false
+    if (link && !parts.length) return edge ? link.id !== id : link.source !== id && link.target !== id
+    const me = parts[0]?.id
+    if (edge) { const e = s.edges.find((x) => x.id === id); return !!e && e.source !== me && e.target !== me }
+    return id !== me && !s.edges.some((e) => (e.source === me && e.target === id) || (e.target === me && e.source === id))
+  })
+}
+
+export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
+  const kind = kindOf(data.kind), dim = useDim(id), [t, r, b, l] = kind.pad
+  const word = Math.max(...data.label.split(/[\s_/.-]+/).map((w) => w.length), 1), room = (W - l - r) / (word * 0.6)
+  const style = { padding: `${t}px ${r}px ${b}px ${l}px`, textAlign: kind.align ?? 'center', '--near': `${Math.min(15, Math.max(10, room))}px`, '--far': `${Math.min(21, Math.max(12, room))}px` } as CSSProperties
+  return (
+    <div className={`part c-${kind.cat} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data.status === 'drop' ? 'dropped' : ''}`} title={data.notes || undefined}>
+      <Shape kind={kind} />
+      <div className="words" style={style}><b><Breakable text={data.label} /></b>{data.detail && <small>{data.detail}</small>}</div>
+      {data.status && <span className={`status s-${data.status}`}>{statuses.find((s) => s.id === data.status)!.name}</span>}
+      {data.from && <span className="from" style={{ background: data.fromColor }}>from {data.from}</span>}
+      {[Position.Top, Position.Right, Position.Bottom, Position.Left].map((p) => <Handle key={p} id={p} type="source" position={p} />)}
+    </div>
+  )
+})
+
+const zoomOf = (s: { transform: [number, number, number] }) => Math.round(s.transform[2] * 20) / 20
+
+export const Box = memo(({ id, type, data, selected }: NodeProps<BNode>) => {
+  const isProject = type === 'project', over = useBoard((s) => s.dropOn === id), locked = useBoard((s) => s.readOnly)
+  const zoom = useViewportStore(zoomOf), empty = useBoard((s) => isProject && !s.nodes.some((n) => n.parentId === id))
+  const style = { '--c': data.color ?? 'var(--quiet)', '--up': Math.min(3.2, Math.max(1, 0.8 / Math.max(zoom, 0.1))) } as CSSProperties
+  return (
+    <div className={`box ${type} a-${data.kind} ${selected ? 'on' : ''} ${over ? 'over' : ''}`} style={style}>
+      <NodeResizer isVisible={!!selected && !locked} minWidth={230} minHeight={110} onResizeStart={() => useBoard.getState().remember()} />
+      <div className="boxhead">{!isProject && <AreaIcon id={data.kind} />}<span>{data.label}</span></div>
+      {empty && <p className="hint">Drag components here from the left, or from another project.</p>}
+    </div>
+  )
+})
+
+type Side = Position
+const mid = (n: { x: number; y: number }, s: Side) => ({
+  x: n.x + (s === Position.Left ? 0 : s === Position.Right ? W : W / 2),
+  y: n.y + (s === Position.Top ? 0 : s === Position.Bottom ? H : H / 2),
+})
+/** Picks the sides that face each other, and goes around when something would sit in between. */
+function sides(a: { x: number; y: number }, b: { x: number; y: number }): [Side, Side] {
+  const dx = b.x - a.x, dy = b.y - a.y
+  if (Math.abs(dy) < H * 0.6) return Math.abs(dx) > W * 1.8 ? [Position.Top, Position.Top] : dx > 0 ? [Position.Right, Position.Left] : [Position.Left, Position.Right]
+  if (Math.abs(dx) < W * 0.4 && Math.abs(dy) > H * 2) return [Position.Right, Position.Right]
+  if (Math.abs(dx) > Math.abs(dy) * 1.6) return dx > 0 ? [Position.Right, Position.Left] : [Position.Left, Position.Right]
+  return dy > 0 ? [Position.Bottom, Position.Top] : [Position.Top, Position.Bottom]
+}
+const turn: Record<Side, number> = { top: 90, right: 180, bottom: 270, left: 0 }
+
+export const Link = memo(({ id, source, target, data, selected }: EdgeProps<BEdge>) => {
+  const lit = useBoard((x) => !!selected || x.nodes.some((n) => n.selected && (n.id === source || n.id === target)))
+  const a = useInternalNode<BNode>(source), b = useInternalNode<BNode>(target), dim = useDim(id, true)
+  if (!a || !b) return null
+  const pa = a.internals.positionAbsolute, pb = b.internals.positionAbsolute, [sa, sb] = sides(pa, pb)
+  const s = mid(pa, sa), t = mid(pb, sb)
+  /** A short gap has no room for the words; they show once the link or one of its ends is selected. */
+  const tight = sa === Position.Right !== (sb === Position.Right) && Math.abs(t.x - s.x) < (data?.label?.length ?? 0) * 6.5 + 26
+  // Both ends on the same side: loop around with a clear bulge.
+  const same = sa === sb, side = sa === Position.Right, far = same ? Math.max(46, Math.hypot(t.x - s.x, t.y - s.y) * 0.16) : 0
+  const out = side ? Math.max(s.x, t.x) + far : Math.min(s.y, t.y) - far
+  const loop: [string, number, number] = side ? [`M${s.x} ${s.y}C${out} ${s.y} ${out} ${t.y} ${t.x} ${t.y}`, (s.x + t.x + 6 * out) / 8, (s.y + t.y) / 2] : [`M${s.x} ${s.y}C${s.x} ${out} ${t.x} ${out} ${t.x} ${t.y}`, (s.x + t.x) / 2, (s.y + t.y + 6 * out) / 8]
+  const [path, x, y] = same ? loop : getBezierPath({ sourceX: s.x, sourceY: s.y, targetX: t.x, targetY: t.y, sourcePosition: sa, targetPosition: sb, curvature: 0.32 })
+  return (
+    <>
+      <path d={path} className="react-flow__edge-interaction" fill="none" stroke="transparent" strokeWidth={18} />
+      <path d={path} className={`link ${lit ? 'lit' : ''} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data?.dashed ? 'dashed' : ''}`} />
+      <path d="M0 0L-11 -5.500L-11 5.500Z" transform={`translate(${t.x} ${t.y}) rotate(${turn[sb]})`} className={`tip ${lit ? 'lit' : ''} ${selected ? 'on' : ''} ${dim ? 'dim' : ''}`} />
+      {data?.label && (!tight || lit) && <EdgeLabelRenderer><span className={`linklabel ${selected ? 'on' : ''} ${dim ? 'dim' : ''}`} style={{ transform: `translate(-50%,-50%) translate(${x}px,${y}px)` }}>{data.label}</span></EdgeLabelRenderer>}
+    </>
+  )
+})

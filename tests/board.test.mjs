@@ -1,0 +1,135 @@
+// Runs the real server and app in a real browser, on a temporary data folder.
+import { chromium } from 'playwright-core'
+import { spawn } from 'node:child_process'
+import { mkdtemp, readFile, readdir, rm, mkdir, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import assert from 'node:assert/strict'
+import WebSocket from 'ws'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+
+const root = path.resolve(import.meta.dirname, '..')
+const only = process.argv[2]
+const launch = async () => { for (const channel of ['msedge', 'chrome']) try { return await chromium.launch({ channel }) } catch { /* next */ } throw new Error('This test needs Edge or Chrome.') }
+const browser = await launch()
+
+async function world(job) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'archboard-'))
+  const env = { ...process.env, ARCHBOARD_HOME: home, ARCHBOARD_PORT: '0', ARCHBOARD_AUTO_MS: '1500' }
+  const server = spawn(process.execPath, [path.join(root, 'server/index.mjs')], { env, stdio: ['ignore', 'pipe', 'inherit'] })
+  const url = await new Promise((ok, no) => { server.stdout.on('data', (d) => { const m = /http:\/\/127\.0\.0\.1:\d+/.exec(d); if (m) ok(m[0]) }); server.on('exit', () => no(new Error('server stopped'))) })
+  const context = await browser.newContext({ viewport: { width: 1500, height: 950 } }), page = await context.newPage(), errors = []
+  page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && !m.text().includes('400 (Bad Request)') && errors.push(m.text()))
+  try {
+    await page.goto(url)
+    await page.locator('.part').first().waitFor()
+    await page.waitForTimeout(700)
+    await job({ page, url, home, env, disk: async (n = 'Example') => JSON.parse(await readFile(path.join(home, `${n}.board.json`), 'utf8')) })
+    assert.deepEqual(errors, [], 'errors in the page')
+  } finally { await context.close(); const gone = new Promise((r) => server.on('exit', r)); server.kill(); await gone; await rm(home, { recursive: true, force: true, maxRetries: 5 }) }
+}
+const part = (page, name) => page.locator('.react-flow__node-part', { hasText: name }).first()
+const middle = async (l) => { const b = await l.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
+const drag = async (page, a, b) => { await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 6 }); await page.mouse.move(b.x, b.y, { steps: 8 }); await page.mouse.up() }
+const find = (file, name) => file.board.nodes.filter((n) => n.data.label === name)
+const projectOf = (file, n) => { while (n && n.type !== 'project') n = file.board.nodes.find((m) => m.id === n.parentId); return n?.data.label }
+const saved = async (page) => { await page.waitForTimeout(250); await page.locator('.saved.saved').waitFor() ; await page.waitForFunction(() => document.querySelector('.saved')?.textContent === 'Saved') }
+const areaSpot = async (page, name) => { const b = await page.locator('.react-flow__node-area', { hasText: name }).first().boundingBox(); return b }
+
+const tests = {
+  'drag between projects, undo, copy mode': () => world(async ({ page, disk }) => {
+    const target = async () => { const b = await page.locator('.react-flow__node-project').nth(1).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height * 0.86 } }
+    await drag(page, await middle(part(page, 'Card payments')), await target()); await saved(page)
+    let f = await disk(); assert.equal(projectOf(f, find(f, 'Card payments')[0]), 'Shop next'); assert.equal(find(f, 'Card payments')[0].data.from, 'Shop today')
+    assert.ok(f.board.edges.some((e) => e.target === find(f, 'Card payments')[0].id), 'keeps its connections')
+    await page.keyboard.press('Control+z'); await saved(page)
+    f = await disk(); assert.equal(projectOf(f, find(f, 'Card payments')[0]), 'Shop today')
+    await page.getByRole('button', { name: 'Copy', exact: true }).click()
+    await drag(page, await middle(part(page, 'Card payments')), await target()); await saved(page)
+    f = await disk(); assert.deepEqual(find(f, 'Card payments').map((n) => projectOf(f, n)).sort(), ['Shop next', 'Shop today'])
+  }),
+  'add from the library, edit, connect, remove, reload': () => world(async ({ page, disk }) => {
+    await page.getByRole('button', { name: 'Shop next' }).first().click(); await page.waitForTimeout(700)
+    const a = await areaSpot(page, 'Storage'), all = await page.locator('.react-flow__node-area', { hasText: 'Storage' }).all()
+    const box = await all.at(-1).boundingBox(); assert.ok(a)
+    await page.locator('[data-kind="queue"]').dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: box.x - 244 + box.width * 0.84, y: box.y - 53 + box.height * 0.6 }, force: true })
+    await page.locator('#d-name').fill('Returns queue')
+    await page.getByRole('button', { name: 'Rework' }).click(); await saved(page)
+    let f = await disk(), q = find(f, 'Returns queue')[0]
+    assert.equal(q.data.kind, 'queue'); assert.equal(q.data.status, 'rework'); assert.equal(projectOf(f, q), 'Shop next')
+    await page.keyboard.press('Escape'); await page.locator('.react-flow__pane').click({ position: { x: 5, y: 400 } })
+    const from = part(page, 'Orders').page().locator('.react-flow__node-part', { hasText: 'Order service' }).first(); await from.hover()
+    const n = f.board.edges.length
+    await drag(page, await middle(from.locator('.react-flow__handle-bottom')), await middle(part(page, 'Returns queue'))); await saved(page)
+    f = await disk(); assert.equal(f.board.edges.length, n + 1, 'connected')
+    await page.locator('#find-board').fill('Returns queue'); await page.keyboard.press('Enter'); await page.waitForTimeout(500); await part(page, 'Returns queue').click(); await page.keyboard.press('Delete'); await saved(page)
+    f = await disk(); assert.equal(find(f, 'Returns queue').length, 0); assert.equal(f.board.edges.length, n)
+    await page.getByRole('button', { name: '+ Project' }).click(); await saved(page); await page.reload(); await page.locator('.part').first().waitFor()
+    assert.equal(await page.locator('.react-flow__node-project').count(), 3)
+  }),
+  'autosave versions, look, go back': () => world(async ({ page, disk }) => {
+    const rename = async (to) => { await part(page, /./).waitFor(); await page.locator('.react-flow__node-part').first().click(); await page.locator('#d-name').fill(to); await saved(page) }
+    await rename('First'); await page.waitForTimeout(1700); await rename('Second')
+    await page.locator('[data-do="versions"]').click()
+    await page.locator('#version-name').fill('Before the big change'); await page.getByRole('button', { name: 'Save version' }).click()
+    await page.locator('.timeline li', { hasText: 'Before the big change' }).waitFor()
+    assert.ok(await page.locator('.timeline li', { hasText: 'Autosave' }).count() >= 2, 'autosaves are kept')
+    await page.locator('[data-do="versions"]').click(); await rename('Third'); await page.locator('[data-do="versions"]').click()
+    await page.locator('.timeline button', { hasText: 'Before the big change' }).click()
+    await page.locator('.part', { hasText: 'Second' }).waitFor()
+    assert.equal(find(await disk(), 'Third').length, 1, 'looking changes nothing on disk')
+    await page.getByRole('button', { name: 'Go back to this version' }).click(); await page.waitForTimeout(600)
+    const f = await disk(); assert.equal(find(f, 'Second').length, 1); assert.equal(find(f, 'Third').length, 0)
+    await page.locator('.timeline li', { hasText: 'Before going back' }).waitFor()
+  }),
+  'files, and two windows on one board': () => world(async ({ page, home, url, disk }) => {
+    await page.locator('[data-do="files"]').click(); await page.getByRole('button', { name: 'New board' }).click()
+    await page.locator('#ask').fill('../bad'); await page.getByRole('button', { name: 'OK' }).click(); await page.locator('.bad').waitFor()
+    await page.locator('#ask').fill('Mine'); await page.getByRole('button', { name: 'OK' }).click()
+    await page.waitForFunction(() => document.title.startsWith('Mine') && document.querySelectorAll('.react-flow__node-project').length === 1); await saved(page)
+    assert.equal((await disk('Mine')).board.nodes.length, 1); assert.ok((await disk()).board.nodes.length > 10, 'the other board is untouched')
+    const two = await page.context().newPage(); await two.goto(`${url}/?file=Mine`); await two.locator('.react-flow__node-project').waitFor(); await two.waitForTimeout(500)
+    await two.getByRole('button', { name: '+ Project' }).click(); await saved(two)
+    await page.waitForFunction(() => document.querySelectorAll('.react-flow__node-project').length === 2, null, { timeout: 5000 }); await two.close()
+    page.once('dialog', (d) => d.accept()); await page.locator('[data-do="files"]').click(); await page.getByRole('button', { name: 'Delete' }).click()
+    await page.waitForFunction(() => document.title.startsWith('Example')); assert.equal((await readdir(path.join(home, '.trash'))).length, 1)
+  }),
+  'other websites and wrong tokens are kept out': () => world(async ({ url, home }) => {
+    const code = async (p, o) => (await fetch(url + p, o)).status
+    assert.equal(await code('/api/files', { headers: { origin: 'https://example.com' } }), 403)
+    assert.equal(await code('/api/files', { method: 'POST', body: '{}', headers: { 'content-type': 'text/plain' } }), 415)
+    assert.equal(await code('/api/open-window', { method: 'POST' }), 403)
+    assert.equal(await code('/api/files/' + encodeURIComponent('../../x')), 400)
+    assert.equal(await code('/..%2f..%2fpackage.json'), 404)
+    const ws = (q, origin) => new Promise((r) => { const s = new WebSocket(url.replace('http', 'ws') + '/ws?' + q, origin ? { origin } : {}); s.on('open', () => { s.close(); r('open') }); s.on('error', () => r('refused')) })
+    assert.equal(await ws('role=controller&token=wrong'), 'refused'); assert.equal(await ws('role=app&window=x', 'https://example.com'), 'refused')
+    const { token } = JSON.parse(await readFile(path.join(home, '.server.json'), 'utf8')); assert.equal(await ws(`role=controller&token=${token}`), 'open')
+  }),
+  'Claude works on the board through the MCP': () => world(async ({ page, env, disk }) => {
+    const c = new Client({ name: 'test', version: '1' }); await c.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'mcp/index.mjs')], env }))
+    const call = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }), t = r.content.find((x) => x.type === 'text')?.text; if (r.isError) throw new Error(t); return t && !r.content.some((x) => x.type === 'image') ? JSON.parse(t) : r }
+    try {
+      const b = await call('get_board'), next = b.projects.find((p) => p.name === 'Shop next'), db = b.components.find((x) => x.name === 'Shop database'), area = b.areas.find((x) => x.in === next.id)
+      await call('say', { text: 'Adding a cache in front of the orders.' }); await page.locator('.bubble').waitFor()
+      const { id } = await call('add_component', { kind: 'cache', name: 'Order cache', status: 'new', in: area.id })
+      assert.ok(await page.locator('.cursor .tag').isVisible(), 'the cursor shows')
+      if (existsSync(path.join(root, 'tests/shots'))) await page.screenshot({ path: path.join(root, 'tests/shots/claude.png') })
+      const moved = await call('move', { ids: [db.id], to: next.id, copy: true }); await call('connect', { from: id, to: moved.ids[0], label: 'reads' })
+      await saved(page); let f = await disk(); assert.equal(find(f, 'Order cache')[0].data.status, 'new'); assert.equal(find(f, 'Shop database').length, 2); assert.ok(f.board.edges.some((e) => e.data.label === 'reads'))
+      await assert.rejects(call('connect', { from: id, to: 'nope' }), /no.*id|nothing on the board/i)
+      const pic = await call('screenshot'); const img = pic.content.find((x) => x.type === 'image'); assert.ok(img.data.length > 20000)
+      if (existsSync(path.join(root, 'tests/shots'))) await writeFile(path.join(root, 'tests/shots/mcp-picture.png'), Buffer.from(img.data, 'base64'))
+      const v = await call('save_version', { label: 'With the cache' }); await call('remove', { ids: [id] }); f = await disk(); assert.equal(find(f, 'Order cache').length, 0)
+      await call('restore_version', { id: v.id }); f = await disk(); assert.equal(find(f, 'Order cache').length, 1)
+      assert.ok((await call('list_versions')).versions.some((x) => x.by === 'Claude'))
+      await page.getByRole('button', { name: 'Stop' }).click(); await assert.rejects(call('add_project', { name: 'No' }), /Stop/); await page.getByRole('button', { name: 'Resume' }).click()
+    } finally { await c.close() }
+  }),
+}
+if (process.env.SHOTS) await mkdir(path.join(root, 'tests/shots'), { recursive: true })
+const todo = Object.entries(tests).filter(([n]) => !only || n.includes(only))
+const results = await Promise.all(todo.map(async ([name, run]) => { const t = Date.now(); try { await run(); return `ok    ${name} (${((Date.now() - t) / 1000).toFixed(1)} s)` } catch (e) { process.exitCode = 1; return `FAIL  ${name}\n      ${String(e.stack ?? e).split('\n').slice(0, 7).join('\n      ')}` } }))
+console.log(results.join('\n'))
+await browser.close()

@@ -1,0 +1,10 @@
+node_modules
+dist
+tests/shots
+*.log
+
+# Boards are private. They live in your own ArchitectureBoard folder and never belong here.
+*.board.json
+.versions
+.trash
+.server.json

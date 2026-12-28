@@ -1,0 +1,54 @@
+# Architecture board
+
+A drag-and-drop board for software architecture. Put several projects side by side, drag components from one to another, and see what connects to what.
+
+It is a local program, like Blender: you install it, and your files stay on your computer. No account, no cloud, no tracking. Your boards are never part of this repository.
+
+## Install
+
+You need [Node.js](https://nodejs.org) 22 or newer, and Edge or Chrome.
+
+```
+git clone <this repository>
+cd architecture-board
+npm ci
+npm start
+```
+
+On Windows you can double-click `Architecture board.cmd` instead of the last two lines.
+
+To update: `git pull`, then `npm ci`. Your boards are not touched.
+
+## Use
+
+| To do this | Do that |
+|---|---|
+| Add a component | Drag it from the left, or click it |
+| Move it to another project | Drag it there. Hold Alt, or choose Copy at the top, to leave the original in place |
+| Connect two components | Point at one, then drag from a blue dot to the other |
+| See what something touches | Click it. Everything else fades |
+| Edit, mark as Keep, Rework, Drop or New | Click it and use the panel on the right |
+| Select several | Shift and drag, or Ctrl and click |
+| Remove | Delete key |
+| Undo, redo, duplicate | Ctrl+Z, Ctrl+Y, Ctrl+D |
+| Save a named version | Ctrl+S, or Versions |
+
+## Your files
+
+Boards are saved in `ArchitectureBoard` in your user folder (set `ARCHBOARD_HOME` to use another place).
+
+- **Autosave:** every change is saved within a second.
+- **Versions:** while you work, an older state is kept every 5 minutes (the latest 100). Versions you name are kept for good. Open Versions, click one to look at it, and go back if you want. Going back first keeps the current state, so nothing is lost.
+- **Deleting** a board moves it to the `.trash` folder.
+- **Sharing:** Export a copy, and the other person imports it.
+
+## Let Claude work on it
+
+The [MCP server](mcp/README.md) lets Claude read and change the open board while you watch its cursor. You can press Stop at any time. What Claude reads becomes part of your conversation with Claude.
+
+## For developers
+
+- `src/`: the app (React, React Flow). Component shapes are in `src/kinds.tsx`.
+- `server/`: the local server, which keeps the files. It only listens on this computer.
+- `mcp/`: the MCP server. [PROTOCOL.md](PROTOCOL.md) describes how the three talk.
+- `npm test` builds the app and tests it in a real browser with a temporary folder.
