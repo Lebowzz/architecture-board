@@ -142,8 +142,23 @@ export async function folders() {
   const all = await readJson(folderFile)
   return Object.entries(all && typeof all === 'object' ? all : {}).filter(([, b]) => Array.isArray(b)).map(([folder, b]) => ({ folder, boards: b.filter((x) => typeof x === 'string') }))
 }
+/** Every Claude session writes this file from its own program, so they take turns across programs too. */
+const foldersLock = (job) => lock('.folders', async () => {
+  const dir = path.join(home, '.folders.lock')
+  await fs.mkdir(home, { recursive: true })
+  for (const from = Date.now(); ;) {
+    try { await fs.mkdir(dir); break } catch (e) {
+      if (!['EEXIST', 'EPERM', 'EACCES'].includes(e.code) || Date.now() - from > 15_000) throw e
+      // Left behind by a program that was stopped halfway.
+      const made = await fs.stat(dir).then((s) => s.mtimeMs, () => Date.now())
+      if (Date.now() - made > 10_000) await fs.rmdir(dir).catch(() => {})
+      await new Promise((r) => setTimeout(r, 15 + Math.random() * 30))
+    }
+  }
+  try { return await job() } finally { await fs.rmdir(dir).catch(() => {}) }
+})
 /** Without boards, the folder is forgotten. */
-export const pair = (folder, boards) => lock('.folders', async () => {
+export const pair = (folder, boards) => foldersLock(async () => {
   if (typeof folder !== 'string' || !path.isAbsolute(folder) || !Array.isArray(boards)) throw new Problem(400, 'Give a folder and its boards.')
   const names = [...new Set(boards.map(cleanName))], rest = (await folders()).filter((f) => !sameFolder(f.folder, folder))
   await writeFolders(names.length ? [...rest, { folder: path.resolve(folder), boards: names }] : rest)
@@ -151,7 +166,7 @@ export const pair = (folder, boards) => lock('.folders', async () => {
 })
 const writeFolders = (list) => writeSafe(folderFile, Object.fromEntries(list.map((f) => [f.folder, f.boards])))
 /** Keeps the pairs right when a board gets another name, or goes away. */
-const repair = (name, to) => lock('.folders', async () => {
+const repair = (name, to) => foldersLock(async () => {
   const all = await folders()
   if (!all.some((f) => f.boards.some((b) => lower(b) === lower(name)))) return
   await writeFolders(all.map((f) => ({ ...f, boards: f.boards.flatMap((b) => (lower(b) !== lower(name) ? [b] : to ? [to] : [])) })).filter((f) => f.boards.length))

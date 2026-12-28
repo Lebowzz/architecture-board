@@ -3,6 +3,7 @@
 import dagre from '@dagrejs/dagre'
 import { H, W } from './kinds'
 import { bent, type P } from './lines'
+import { make } from './store'
 import { panel, type Panel } from './steps'
 import { structure } from './structure'
 import { inOrder, abs, isBox, projectOf, size, useBoard, type BEdge, type BNode, type Board, type Data, type Level, type View } from './store'
@@ -35,6 +36,8 @@ function roleOf({ kind, pattern }: Data): number {
   return ['note', 'decision'].includes(kind) ? 7 : 5
 }
 
+export const roleName = (d: Data) => roles[roleOf(d)]
+
 /** Links that would lead back to an earlier step, like a reply. Dashed links give way first. */
 export function backLinks(edges: BEdge[]): Set<string> {
   const next = new Map<string, string[]>(), back = new Set<string>()
@@ -51,14 +54,17 @@ export function backLinks(edges: BEdge[]): Set<string> {
 }
 
 /** Gives every part of the main flow a column: after everything that leads to it, and never beside another role. */
-function columnsOf(parts: BNode[], edges: BEdge[]) {
-  const from = new Map<string, string[]>(parts.map((n) => [n.id, []])), to = new Map<string, string[]>(parts.map((n) => [n.id, []]))
+function columnsOf(parts: BNode[], edges: BEdge[], gone: Map<string, number>) {
+  // `gone` holds the roles of removed parts. They count as if they were still there, and take no room.
+  const all = [...parts.map((n) => n.id), ...gone.keys()], from = new Map<string, string[]>(all.map((id) => [id, []])), to = new Map<string, string[]>(all.map((id) => [id, []]))
   for (const e of edges) { to.get(e.source)!.push(e.target); from.get(e.target)!.push(e.source) }
-  const role = new Map(parts.map((n) => [n.id, roleOf(n.data)])), left = new Set(parts.map((n) => n.id)), out: { name: string; ids: string[] }[] = []
+  const role = new Map([...parts.map((n): [string, number] => [n.id, roleOf(n.data)]), ...gone]), left = new Set(all), out: { name: string; ids: string[] }[] = []
   // Stores and outside systems where the flow ends belong together at the far right.
   const ends = parts.filter((n) => role.get(n.id)! >= DATA && !to.get(n.id)!.length && from.get(n.id)!.length).map((n) => n.id)
   ends.forEach((id) => left.delete(id))
-  const add = (r: number, ids: string[]) => {
+  const add = (r: number, every: string[]) => {
+    const ids = every.filter((id) => !gone.has(id))
+    if (!ids.length) return
     // Nothing here leads to anything else here, so a tall column can be cut into several.
     const each = Math.ceil(ids.length / Math.ceil(ids.length / MOST))
     for (let i = 0; i < ids.length; i += each) out.push({ name: roles[r], ids: ids.slice(i, i + each) })
@@ -85,12 +91,24 @@ function lane(parts: BNode[], all: BEdge[]): Lane {
   // Supporting parts, and parts without connections, stand in a strip below, unless the flow passes through them.
   const has = (id: string, end: 'source' | 'target') => all.some((e) => e[end] === id)
   const side = new Set(parts.filter((n) => { const i = has(n.id, 'target'), o = has(n.id, 'source'); return levelOf(n.data) === 'minor' ? !(i && o) : !i && !o }).map((n) => n.id))
+  // One that lost its last connection because something else was removed stays in its place.
+  for (let more = true; more;) { more = false; for (const n of parts) if (side.has(n.id) && levelOf(n.data) !== 'minor' && n.data.after?.some((x) => k.has(x.id) && !side.has(x.id))) { side.delete(n.id); more = true } }
   const core = parts.filter((n) => !side.has(n.id)), edges = all.filter((e) => !side.has(e.source) && !side.has(e.target))
-  const back = backLinks(edges), lead = (e: BEdge) => (back.has(e.id) ? [e.target, e.source] : [e.source, e.target])
+  // Parts keep coming after what they came after before something in between was removed. These links are not drawn.
+  const inside = new Set(core.map((n) => n.id)), ghosts = core.flatMap((n) => (n.data.after ?? []).map((a) => a.id).filter((a) => a !== n.id && inside.has(a) && !edges.some((e) => (e.source === a && e.target === n.id) || (e.source === n.id && e.target === a))).map((a): BEdge => ({ id: `after:${a}:${n.id}`, source: a, target: n.id, data: { dashed: true } })))
+  const back = backLinks([...edges, ...ghosts]), order = [...edges, ...ghosts.filter((e) => !back.has(e.id))], lead = (e: BEdge) => (back.has(e.id) ? [e.target, e.source] : [e.source, e.target])
   const column = new Map<string, number>(), spans: { l: number; r: number; name: string }[] = []
   let w = 0, h = TOP
   if (core.length) {
-    const columns = columnsOf(core, edges.map((e) => { const [source, target] = lead(e); return { ...e, source, target } }))
+    const gone = new Map<string, number>(), through = order.map((e) => { const [source, target] = lead(e); return { ...e, source, target } }), drawn = new Set(order.map((e) => e.id))
+    for (const n of core) for (const a of n.data.after ?? []) {
+      const r = roles.indexOf(a.via ?? '')
+      if (r < 0 || !drawn.has(`after:${a.id}:${n.id}`)) continue
+      const id = `gone:${r}:${a.id}`
+      if (!gone.has(id)) { gone.set(id, r); through.push({ id: `${id}<`, source: a.id, target: id } as BEdge) }
+      through.push({ id: `${id}>${n.id}`, source: id, target: n.id } as BEdge)
+    }
+    const columns = columnsOf(core, through, gone)
     columns.forEach((c, i) => c.ids.forEach((id) => column.set(id, i)))
     const g = new dagre.graphlib.Graph({ multigraph: true })
     // The library leaves a rank between columns for labels, so ours are the even ones.
@@ -98,7 +116,7 @@ function lane(parts: BNode[], all: BEdge[]): Lane {
     g.setGraph({ rankdir: 'LR', nodesep: 16, edgesep: 14, ranksep: SEP, marginx: SIDE, marginy: TOP, ranker: ranker as any })
     g.setDefaultEdgeLabel(() => ({}))
     for (const n of core) g.setNode(n.id, { width: wide(n.id), height: high(n.id) + UNDER })
-    for (const e of edges) {
+    for (const e of order) {
       const label = e.data?.label, [a, b] = lead(e)
       g.setEdge(a, b, { width: label ? label.length * 6.5 + 14 : 0, height: label ? 18 : 0, labelpos: 'c', weight: e.data?.dashed ? 1 : 2 }, e.id)
     }
@@ -179,7 +197,7 @@ let seen: { nodes?: BNode[]; edges?: BEdge[]; across?: boolean; out?: Board } = 
 function flowBoard(b: Board, across: boolean): Board {
   if (seen.out && seen.across === across && seen.nodes === b.nodes && seen.edges === b.edges) return seen.out
   // Selecting or renaming something must not work the whole order out again.
-  const k = JSON.stringify([across, b.nodes.map((n) => [n.id, n.type, n.parentId, n.type === 'project' && [n.position, n.data.order], n.data.kind, n.data.pattern, n.data.level]), b.edges.map((e) => [e.id, e.source, e.target, e.data?.label, e.data?.dashed])])
+  const k = JSON.stringify([across, b.nodes.map((n) => [n.id, n.type, n.parentId, n.type === 'project' && [n.position, n.data.order], n.data.kind, n.data.pattern, n.data.level, n.data.after]), b.edges.map((e) => [e.id, e.source, e.target, e.data?.label, e.data?.dashed])])
   if (k !== key || !placed) { placed = arrange(b, across); key = k }
   const { at, boxes, routes, side, guides } = placed, into = new Set(b.edges.filter((e) => !routes.get(e.id)?.back).map((e) => e.target)), out = new Set(b.edges.map((e) => e.source))
   const nodes = b.nodes.flatMap((n): BNode[] => {
@@ -220,7 +238,17 @@ function openBoard(base: Board, s: Seen, me: BNode): Board {
 }
 
 /** The parts and links being looked at: all of them, or only the structure. */
-export const graph = (s: Seen): Board => (s.plain && s.view === 'flow' ? structure(s) : s)
+export const graph = (s: Seen): Board => (s.view !== 'flow' ? s : s.plain ? structure(s) : withAreas(s))
+
+let areaBoard: { nodes?: BNode[]; edges?: BEdge[]; out?: Board } = {}
+/** Flow has no areas. One that is itself connected to something is drawn as a component, or its connections would be lost. */
+function withAreas(s: Board): Board {
+  if (areaBoard.out && areaBoard.nodes === s.nodes && areaBoard.edges === s.edges) return areaBoard.out
+  const ends = new Set(s.edges.flatMap((e) => [e.source, e.target])), linked = s.nodes.some((n) => n.type === 'area' && ends.has(n.id))
+  const out = linked ? { edges: s.edges, nodes: s.nodes.map((n) => (n.type === 'area' && ends.has(n.id) ? make('part', { kind: n.data.kind === 'host' ? 'container' : 'server', label: n.data.label, detail: 'Area', after: n.data.after }, n.position, { id: n.id, parentId: n.parentId, selected: n.selected }) : n)) } : { nodes: s.nodes, edges: s.edges }
+  areaBoard = { nodes: s.nodes, edges: s.edges, out }
+  return out
+}
 
 /** The board as it is on screen, in the view the person chose. */
 export function shown(s: Seen = useBoard.getState()): Board {

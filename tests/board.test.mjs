@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
+import { pathToFileURL } from 'node:url'
 import WebSocket from 'ws'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -149,6 +150,9 @@ const tests = {
     await page.waitForFunction(() => document.querySelector('[data-do="files"]').textContent === 'Example'); assert.equal((await readdir(path.join(home, '.trash'))).length, 1)
   }),
   'each Claude folder keeps to its own board': () => world(async ({ page, url, env, home, disk }) => {
+    // Many programs pairing folders at the same moment: none is lost.
+    const pairs = Array.from({ length: 8 }, (_, i) => new Promise((r) => spawn(process.execPath, ['--input-type=module', '-e', `import { pair } from ${JSON.stringify(pathToFileURL(path.join(root, 'server/files.mjs')).href)}; await pair(${JSON.stringify(path.join(home, `many-${i}`))}, ['Example'])`], { env, stdio: 'inherit' }).on('exit', r)))
+    assert.deepEqual(await Promise.all(pairs), Array(8).fill(0)); assert.equal(Object.keys(JSON.parse(await readFile(path.join(home, '.folders.json'), 'utf8'))).length, 8)
     const post = (p, method, b) => page.evaluate(([p, method, b]) => fetch('/api/' + p, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()), [p, method, b])
     await post('files', 'POST', { name: 'Bank', board: { nodes: [], edges: [] } })
     const two = await page.context().newPage(); await two.goto(`${url}/?file=Bank`); await two.waitForFunction(() => document.title.startsWith('Bank')); await two.waitForTimeout(400)
@@ -174,6 +178,40 @@ const tests = {
       await two.locator('[data-do="files"]').click(); await two.locator('.folder', { hasText: 'bank' }).getByRole('button').click(); await two.locator('.folder').waitFor({ state: 'detached' }); await assert.rejects(call(b, 'get_board'), /no board yet/)
     } finally { await Promise.all([a.close(), b.close(), none.close()]) }
   }),
+  'flow: removing or replacing something in the middle keeps the rest in order': () => world(async ({ page, disk }) => {
+    const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), xs = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.react-flow__node-part')].map((n) => [n.dataset.id, +n.style.transform.match(/-?[\d.]+/)[0]])))
+    const menu = async (id, text) => { await at(id).click({ button: 'right' }); await page.locator('.rightmenu').getByRole('menuitem', { name: text }).click() }, links = async () => (await disk()).board.edges.map((e) => `${e.source}>${e.target}`).sort()
+    const first = await xs(), f0 = await disk(), was = same(f0.board), parts = f0.board.nodes.filter((n) => n.type === 'part' && n.id.startsWith('s')).map((n) => n.id)
+    // s4 is Orders: emails, stock, payments and the database come after it.
+    const after = f0.board.edges.filter((e) => e.source === 's4').map((e) => e.target); assert.ok(after.length > 2)
+    await at('s4').click(); assert.ok(await page.locator('.stream').count() > 3, 'data moves along what is lit'); await page.keyboard.press('Delete'); await page.waitForTimeout(700); let now = await xs(); const rest = parts.filter((p) => p !== 's4' && p !== 's3')
+    for (const t of after) assert.ok(now[t] > now.s2, `${t} still comes after the web shop`); const swapped = rest.flatMap((a) => rest.filter((b) => first[a] < first[b] - 1 && now[a] > now[b] + 1).map((b) => `${a} ${first[a]}>${now[a]} / ${b} ${first[b]}>${now[b]}`)); assert.deepEqual(swapped, [], 'nothing changes sides')
+    await saved(page); await page.reload(); await page.locator('.part').first().waitFor(); await page.waitForTimeout(600); assert.deepEqual(await xs(), now, 'also after opening it again')
+    // A real connection counts for more than the remembered order, and undo brings all of it back.
+    await at('s8').click({ button: 'right' }); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS }); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.locator('.pickbar', { hasText: 'connects to' }).waitFor(); await at('s9').click(); await saved(page); assert.ok((await links()).includes('s8>s9')); assert.equal(await page.locator('.pickbar').count(), 0)
+    await menu('s8', 'Connect to…'); await at('s9').click(); await page.locator('.toast', { hasText: 'already connected' }).waitFor()
+    await menu('s8', 'Connect to…'); await page.keyboard.press('Escape'); assert.equal(await page.locator('.pickbar').count(), 0)
+  }, 'flow'),
+  'right-click: join, replace, mark, areas and connections': () => world(async ({ page, disk }) => {
+    const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), menu = async (id, text, role = 'menuitem') => { await at(id).click({ button: 'right' }); await page.locator('.rightmenu').getByRole(role, { name: text, exact: true }).click() }
+    const f0 = await disk(), was = same(f0.board), edges = async () => (await disk()).board.edges.map((e) => `${e.source}>${e.target}`), into = f0.board.edges.filter((e) => e.target === 's4').map((e) => e.source), out = f0.board.edges.filter((e) => e.source === 's4').map((e) => e.target)
+    await menu('s4', 'Remove, and join what is around it'); await saved(page); let e = await edges(); for (const a of into) for (const b of out) assert.ok(e.includes(`${a}>${b}`), `${a} to ${b}`); assert.equal(new Set(e).size, e.length)
+    await page.keyboard.press('Control+z'); await saved(page); assert.equal(same((await disk()).board), was)
+    // Search takes the place of Orders, with its connections.
+    await menu('s6', 'Take the place of…'); await at('s4').click(); await saved(page); let f = await disk(); e = await edges(); assert.equal(find(f, 'Orders').filter((n) => projectOf(f, n) === 'Shop today').length, 0); for (const b of out.filter((x) => x !== 's6')) assert.ok(e.includes(`s6>${b}`)); assert.equal(new Set(e).size, e.length)
+    await page.keyboard.press('Control+z'); await saved(page); assert.equal(same((await disk()).board), was)
+    await menu('s6', 'Take the place of…'); await at('n5').click(); await page.locator('.toast', { hasText: 'same project' }).waitFor(); await page.keyboard.press('Escape')
+    await menu('s4', 'Rework', 'menuitemradio'); await saved(page); assert.equal((await disk()).board.nodes.find((n) => n.id === 's4').data.status, 'rework')
+    // A connection to an area is made in Boxes and stays visible in Flow, where removing it leaves what is inside alone.
+    await page.locator('[data-view="boxes"]').click(); await page.waitForTimeout(700); const area = f0.board.nodes.find((n) => n.type === 'area' && n.parentId === f0.board.nodes.find((p) => p.data.label === 'Shop today').id && f0.board.nodes.some((m) => m.id === 's4' && m.parentId === n.id)).id, count = f0.board.nodes.length
+    await menu('s1', 'Connect to…'); await at(area).locator('.boxhead').click(); await saved(page); assert.ok((await edges()).includes(`s1>${area}`))
+    await page.locator('[data-view="flow"]').click(); await page.waitForTimeout(700); await at(area).locator('.part').waitFor(); await menu(area, 'Remove its connections'); await saved(page); f = await disk(); assert.equal(f.board.nodes.length, count); assert.equal(await at(area).count(), 0)
+    // The empty board, and text fields, which keep the browser's own menu.
+    const pane = await page.locator('.react-flow__pane').boundingBox(); await page.mouse.click(pane.x + pane.width / 2, pane.y + 8, { button: 'right' }); await page.locator('.rightmenu', { hasText: 'Show everything' }).waitFor(); await page.keyboard.press('Escape'); assert.equal(await page.locator('.rightmenu').count(), 0)
+    assert.deepEqual(await page.evaluate(() => ['.find input', 'header'].map((q) => !document.querySelector(q).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))), [false, true])
+    // Zoomed out, the dots to drag from can still be hit.
+    await at('s4').hover(); assert.ok((await at('s4').locator('.react-flow__handle').first().boundingBox()).width >= 7)
+  }, 'flow'),
   'boards side by side, and a project on a board of its own': () => world(async ({ page, env, disk }) => {
     // Copy a project out. The board it was on stays the same.
     const was = same((await disk()).board); await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop next' }).click()
@@ -351,7 +389,7 @@ const tests = {
       assert.ok(await page.locator('.cursor .tag').isVisible(), 'the cursor shows')
       if (existsSync(path.join(root, 'tests/shots'))) await page.screenshot({ path: path.join(root, 'tests/shots/claude.png') })
       const extra = await call('new_project_from', { id: next.id, name: 'Plan', structure_only: true }); assert.ok((await call('get_board', { project: extra.id })).components.length > 5); await call('undo'); await call('set_view', { view: 'flow', structure_only: true }); await part(page, 'One big application').waitFor(); await call('set_view', { view: 'boxes' })
-      assert.ok((await call('list_kinds')).libraries.some((l) => l.library === 'langgraph')); await assert.rejects(call('add_library', { library: 'nope' }), /must be one of/); const lib = await call('add_library', { library: 'langgraph', name: 'My graph' }); assert.ok((await call('get_board', { project: lib.id })).components.some((c) => c.name === 'Queue loop')); await call('undo'); const order = b.projects.map((p) => p.id); assert.deepEqual((await call('move_project', { id: order[1], before: order[0] })).order, [order[1], order[0]]); await call('undo'); await call('set_view', { view: 'flow', side_by_side: true }); assert.equal(await page.locator('.stage.across').count(), 1); await call('set_view', { view: 'flow', side_by_side: false }); await call('set_view', { view: 'boxes' })
+      assert.ok((await call('list_kinds')).libraries.some((l) => l.library === 'langgraph')); await assert.rejects(call('add_library', { library: 'nope' }), /must be one of/); const lib = await call('add_library', { library: 'langgraph', name: 'My graph' }); assert.ok((await call('get_board', { project: lib.id })).components.some((c) => c.name === 'Queue loop')); await call('undo'); const order = b.projects.map((p) => p.id); assert.deepEqual((await call('move_project', { id: order[1], before: order[0] })).order, [order[1], order[0]]); await call('undo'); const [s4, s6] = ['Orders', 'Search'].map((x) => b.components.find((c) => c.name === x && c.project === b.projects.find((p) => p.name === 'Shop today').id).id); assert.ok((await call('take_place', { id: s6, of: s4 })).connections > 3); await call('undo'); await call('set_view', { view: 'flow', side_by_side: true }); assert.equal(await page.locator('.stage.across').count(), 1); await call('set_view', { view: 'flow', side_by_side: false }); await call('set_view', { view: 'boxes' })
       await assert.rejects(call('move', { ids: [db.id], to: next.id, after: db.id }), /after must be/)
       const moved = await call('move', { ids: [db.id], to: next.id, copy: true }); await call('connect', { from: id, to: moved.ids[0], label: 'reads' })
       await saved(page); let f = await disk(); assert.equal(find(f, 'Order cache')[0].data.status, 'new'); assert.equal(find(f, 'Order cache')[0].data.pattern, 'cache'); assert.equal(find(f, 'Order cache')[0].data.level, 'main'); assert.equal(find(f, 'Shop database').length, 2); assert.ok(f.board.edges.some((e) => e.data.label === 'reads'))

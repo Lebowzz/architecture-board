@@ -42,7 +42,11 @@ The app looks on GitHub for a newer version when a window opens, every hour afte
 | Start from a popular library | Choose **Start from a library** on the left. LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK and Microsoft Agent Framework are ready, with what runs in which resource and what is inside |
 | Start a new architecture from an old one | Click the project's name, then choose **Structure only** or **Everything** under Start a new project from this one |
 | Connect two components | Point at one, then drag from a blue dot to the other |
-| See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright |
+| See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright, and moving dots show which way things go. Click a project's name to see that for all of it |
+| Do something with one thing | Right-click a component, a connection, a project or the empty board |
+| Connect without dragging | Right-click a component, choose **Connect to…**, then click the other one |
+| Replace a component | Right-click the new one, choose **Take the place of…**, then click the old one. It takes over the connections, and the old one goes |
+| Remove a component in the middle | Delete keeps the rest in order. Right-click and choose **Remove, and join what is around it** to connect the two sides as well |
 | Edit, mark as Keep, Rework, Drop or New | Click it and use the panel on the right |
 | Make main software stand out | Click the component and choose Main, Normal or Supporting. In Flow, main ones are bigger, and supporting ones move below |
 | See the steps inside a workflow | In Flow, click a component that says how many steps it has. Click a step for details, and Esc to go back. Claude can add the steps |

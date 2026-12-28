@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import { Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, SelectionMode, useReactFlow, useViewportStore } from '@xyflow/react'
 import { AreaIcon, Shape, areas, categories, kindOf, kinds } from './kinds'
 import { abs, boardText, boxAt, colors, inOrder, isBox, lasso, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
@@ -14,6 +14,7 @@ import { following } from './carry'
 import { CLIP, clipOf, paste, readClip } from './clip'
 import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
+import { Menu, Picking, cancelPick, link, removeSeen, targetAt, useMenu } from './menu'
 import { LibraryPicker } from './librarypicker'
 
 const nodeTypes = { part: Part, area: Box, project: Box, steps: Steps }, edgeTypes = { link: Link }
@@ -130,7 +131,7 @@ function Details() {
       {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
       {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
       <div className="send"><span>A new project</span><button onClick={() => { const to = S.addProject(); give(to, false) }}>Move</button><button onClick={() => { const to = S.addProject(); give(to, true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(o.id, false)}>Move</button><button onClick={() => give(o.id, true)}>Copy</button></div>)}</>}
-      <div className="row">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" onClick={() => S.remove(ids, [])}>Remove</button></div>
+      <div className="row">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" onClick={() => removeSeen(ids, [])}>Remove</button></div>
     </aside>
   )
 }
@@ -235,7 +236,7 @@ function Find() {
 // ---- Dragging a part to another project in the Flow view. The part stays where it is, and a note follows the pointer.
 function hold(e: unknown, n: BNode, all: BNode[]) {
   const S = useBoard.getState(), was = S.held, p = e as MouseEvent & TouchEvent, at = p.touches?.[0] ?? p.changedTouches?.[0] ?? p, seen = graph(S)
-  if (!at || n.type !== 'part' || (was && was.lead !== n.id)) return
+  if (!at || n.type !== 'part' || (!S.plain && S.nodes.find((m) => m.id === n.id)?.type !== 'part') || (was && was.lead !== n.id)) return
   const lead = all.filter((m) => m.type === 'part').map((m) => m.id), ids = was?.ids ?? [...(S.follow ? following(seen, lead) : lead)]
   const under = document.elementsFromPoint(at.clientX, at.clientY).map((x) => x.closest('.react-flow__node')).filter((x) => !!x), home = projectOf(S.nodes, n.id)?.id
   const spot = under.map((x) => S.nodes.find((m) => m.id === x!.getAttribute('data-id'))).find((m) => m?.type === 'part' && projectOf(S.nodes, m.id)?.id !== home)
@@ -325,6 +326,8 @@ const mouse = { x: -1, y: -1, down: { x: 0, y: 0 }, was: [] as string[] }
 const nodeAt = (x: number, y: number) => document.elementsFromPoint(x, y).map((m) => m.closest('.react-flow__node')?.getAttribute('data-id')).find(Boolean)
 
 /** Ctrl+C, Ctrl+X and Ctrl+V, through the browser's own events, so no permission is needed. */
+/** What was copied last in this window, for Paste in the right-click menu. */
+let copied = ''
 function onClipboard(e: ClipboardEvent) {
   const B = useBoard.getState()
   if (typingIn(e.target, true) || typingIn(document.activeElement, true) || !e.clipboardData) return
@@ -332,16 +335,20 @@ function onClipboard(e: ClipboardEvent) {
     const text = e.clipboardData.getData(CLIP)
     if (!text || B.readOnly) return
     e.preventDefault()
+    pasteText(text)
+    return
+  }
+  if (!getSelection()?.isCollapsed) return
+  const cut = e.type === 'cut' && !B.readOnly, done = B.clip(B.nodes.filter((n) => n.selected).map((n) => n.id), cut)
+  if (done) { copied = done.text; e.preventDefault(); e.clipboardData.setData(CLIP, done.text); e.clipboardData.setData('text/plain', done.names.join('\n')) }
+}
+function pasteText(text: string) {
+    const B = useBoard.getState()
     if (B.view === 'services') return B.say('Choose Flow or Boxes at the top, then paste.')
     // Where the pointer is. In Flow, a project that was clicked comes first.
     const over = document.elementFromPoint(mouse.x, mouse.y)?.closest('.react-flow') ? stage.flow!.screenToFlowPosition(mouse) : undefined, projects = B.nodes.filter((n) => n.type === 'project')
     const home = () => { try { return JSON.parse(text).home } catch { return undefined } }, to = projects.find((n) => n.selected)?.id ?? (B.view === 'flow' && over ? boxAt(projectsShown(), over)?.id : undefined) ?? projects.find((n) => n.id === home())?.id ?? projects[0]?.id
     if (!B.paste(text, B.view === 'boxes' && over ? { at: over } : { to })) B.say('That could not be pasted.')
-    return
-  }
-  if (!getSelection()?.isCollapsed) return
-  const cut = e.type === 'cut' && !B.readOnly, done = B.clip(B.nodes.filter((n) => n.selected).map((n) => n.id), cut)
-  if (done) { e.preventDefault(); e.clipboardData.setData(CLIP, done.text); e.clipboardData.setData('text/plain', done.names.join('\n')) }
 }
 
 export function App() {
@@ -369,8 +376,8 @@ export function App() {
       else if (cmd && k === 'd') { e.preventDefault(); B.duplicate(ids) }
       else if (cmd && k === 'a') { e.preventDefault(); if (!opened(B)) B.select(graph(B).nodes.filter((n) => n.type === 'part').map((n) => n.id)) }
       else if (B.view === 'boxes' && ids.length && !cmd && !e.altKey && arrows[e.key]) { e.preventDefault(); e.stopPropagation(); const [x, y] = arrows[e.key], far = e.shiftKey ? 40 : 10; B.nudge(ids, x * far, y * far) }
-      else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); B.remove(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
-      else if (e.key === 'Escape') { if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else B.setSpot() }
+      else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSeen(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
+      else if (e.key === 'Escape') { if (cancelPick()) return; if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else B.setSpot() }
     }
     const move = (e: PointerEvent) => { mouse.x = e.clientX; mouse.y = e.clientY }, clips = ['copy', 'cut', 'paste'] as const
     addEventListener('keydown', key, true); addEventListener('keyup', key, true); addEventListener('pointermove', move, true); clips.forEach((c) => document.addEventListener(c, onClipboard))
@@ -389,6 +396,26 @@ export function App() {
     const now = useBoard.getState().nodes, me = now.find((m) => m.id === n.id)!, a = abs(now, me), s = size(me)
     useBoard.getState().setDropOn(boxAt(now, { x: a.x + s.w / 2, y: a.y + (me.type === 'area' ? 20 : s.h / 2) }, withInside(now, all.map((m) => m.id)))?.id)
   }, [])
+  /** Our own menu in place of the browser's. Text fields keep theirs. */
+  const menu = (e: { preventDefault(): void; clientX: number; clientY: number }, what: { node?: string; edge?: string }) => {
+    e.preventDefault()
+    const B = useBoard.getState()
+    if (cancelPick() || opened(B)) return
+    const id = what.node ?? what.edge, there = B.nodes.some((n) => n.id === id && n.selected)
+    if (what.node && !there) B.select([what.node])
+    if (what.edge) B.selectEdge(what.edge)
+    mouse.x = e.clientX; mouse.y = e.clientY
+    useMenu.setState({ at: { x: e.clientX, y: e.clientY, ...what } })
+  }
+  useEffect(() => { const stop = (e: MouseEvent) => { if (!typingIn(e.target, true) && getSelection()?.isCollapsed) e.preventDefault() }; addEventListener('contextmenu', stop); return () => removeEventListener('contextmenu', stop) }, [])
+  // When something comes or goes in Flow, the rest glides to its new place, so the eye can follow.
+  const [gliding, setGliding] = useState(false), counts = useRef<{ n: number; view: string; name?: string }>(undefined), size0 = nodes.length * 10000 + edges.length
+  if (counts.current?.n !== size0 || counts.current.view !== view || counts.current.name !== disk.name) {
+    const was = counts.current; counts.current = { n: size0, view, name: disk.name }
+    if (was && was.view === view && was.name === disk.name && view === 'flow' && !gliding) setGliding(true)
+  }
+  useEffect(() => { if (!gliding) return; const id = setTimeout(() => setGliding(false), 550); return () => clearTimeout(id) }, [gliding, size0])
+  const dot = useViewportStore((s) => Math.round(Math.min(3, Math.max(1, 0.75 / s.transform[2])) * 4) / 4), picking2 = useMenu((s) => !!s.pick)
   const projects = useMemo(() => { const by = new Map(board.nodes.map((n) => [n.id, n])); return inOrder(nodes).map((n) => by.get(n.id)!) }, [board, nodes])
   const zoomTo = (n: BNode) => { if (view === 'services') { document.querySelector(`.services [data-project="${CSS.escape(n.id)}"]`)?.scrollIntoView({ behavior: 'smooth' }); return }
     const s = size(n); void flow.fitBounds({ x: n.position.x, y: n.position.y - 50, width: s.w, height: s.h + 50 }, { duration: 450, padding: 0.04 }) }
@@ -418,7 +445,7 @@ export function App() {
       {view !== 'services' && <Toolbar />}
       <div className="body">
         {shelf && !readOnly && view !== 'services' && <Library pick={() => setPicking(true)} />}
-        <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${across && view === 'flow' ? 'across' : ''} ${far ? 'far' : ''}`} onPointerDownCapture={(e) => { getSelection()?.removeAllRanges(); mouse.down = { x: e.clientX, y: e.clientY }; mouse.was = useBoard.getState().nodes.filter((n) => n.selected).map((n) => n.id) }} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
+        <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${across && view === 'flow' ? 'across' : ''} ${gliding ? 'gliding' : ''} ${picking2 ? 'choosing' : ''} ${far ? 'far' : ''}`} style={{ '--dot': dot } as CSSProperties} onPointerDownCapture={(e) => { getSelection()?.removeAllRanges(); mouse.down = { x: e.clientX, y: e.clientY }; mouse.was = useBoard.getState().nodes.filter((n) => n.selected).map((n) => n.id) }} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
           onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); place(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
           <ReactFlow<BNode, BEdge> nodes={board.nodes} edges={board.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
             onPaneClick={() => S.setOpen()} multiSelectionKeyCode={['Shift', 'Control', 'Meta']}
@@ -437,13 +464,14 @@ export function App() {
               if (n.data.stages?.length) S.setOpen(n.id)
               else if (!n.data.near) S.setOpen()
             }}
-            onConnect={(c) => S.connect(c.source, c.target)}
+            onConnect={(c) => link(c.source, c.target)}
+            onNodeContextMenu={(e, n) => menu(e, { node: n.id })} onEdgeContextMenu={(e, x) => menu(e, { edge: x.id })} onPaneContextMenu={(e) => menu(e, {})} onSelectionContextMenu={(e, all) => menu(e, { node: all[0]?.id })}
             onConnectEnd={(e, c) => {
               // Dropping anywhere on a component counts, not only on its small dots.
               if (c.isValid || !c.fromNode) return
               const p = 'changedTouches' in e ? e.changedTouches[0] : e
-              const to = document.elementsFromPoint(p.clientX, p.clientY).map((x) => x.closest('.react-flow__node-part')?.getAttribute('data-id')).find(Boolean)
-              if (to) S.connect(c.fromNode.id, to)
+              const to = targetAt(p.clientX, p.clientY)
+              if (to) link(c.fromNode.id, to)
             }} connectionMode={ConnectionMode.Loose} connectionRadius={36}
             onNodeDragStart={(e, n, all) => { if (view === 'boxes') S.remember(); else if (n.type === 'project') carryProject(e, n); else hold(e, n, all) }} onNodeDrag={(e, n, all) => (view === 'boxes' ? over(e, n, all) : n.type === 'project' ? carryProject(e, n) : hold(e, n, all))}
             onNodeDragStop={(_, n, all) => { if (view === 'boxes') S.drop(all.map((n) => n.id), (mode === 'copy') !== alt.current); else if (n.type === 'project') letGoProject(); else letGo(alt.current) }} nodeDragThreshold={5}
@@ -470,6 +498,8 @@ export function App() {
       <UpdateNotice />
       <UpdateDialog />
       <Held />
+      <Picking />
+      <Menu zoomTo={zoomTo} fit={() => void fit()} ownBoard={(n) => void ownBoard(n).catch(oops)} paste={copied ? () => pasteText(copied) : undefined} />
       <ClaudeCursor />
     </div>
   )
