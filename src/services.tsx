@@ -14,7 +14,8 @@ const sorts = [
 const sortOf = (n: BNode) => sorts.findIndex((s) => (s.kinds as readonly string[]).includes(n.data.kind))
 
 type Touch = { id: string; name: string; how: string[]; cat: string }
-export type Service = { node: BNode; sort: number; asks: string[]; callers: string[]; touches: Touch[]; gives: string[]; count: number; warns: number }
+type Said = { name: string; detail?: string }
+export type Service = { node: BNode; sort: number; asks: Said[]; callers: string[]; touches: Touch[]; gives: Said[]; count: number; warns: number }
 export type Place = { id: string; name: string; project?: BNode; services: Service[] }
 
 /** Everything that does work, by project and then by where it runs. */
@@ -37,9 +38,9 @@ export function services(nodes: BNode[], edges: BEdge[]): Place[] {
     const place = places.get(key) ?? { id: key, name: home?.type === 'area' ? home.data.label : '', project, services: [] }
     place.services.push({
       node: n, sort, touches: [...touched.values()], count: steps.length, warns: steps.filter((s) => s.warn).length,
-      asks: steps.filter((s) => s.kind === 'trigger').map((s) => s.detail ?? s.name),
+      asks: steps.filter((s) => s.kind === 'trigger'),
       callers: [...new Set(edges.filter((e) => e.target === n.id && e.source !== n.id).map((e) => by.get(e.source)?.data.label).filter((x) => x !== undefined))],
-      gives: steps.filter((s) => s.kind === 'end').map((s) => s.detail ?? s.name),
+      gives: steps.filter((s) => s.kind === 'end'),
     })
     places.set(key, place)
   }
@@ -77,6 +78,7 @@ export function Services() {
   )
 }
 
+const Say = ({ name, detail }: Said) => <div className="said"><p>{name}</p>{detail && <small>{detail}</small>}</div>
 function Row({ s, go }: { s: Service; go(n: BNode): void }) {
   const d = s.node.data, kind = kindOf(d.kind), pattern = patternOf(d.pattern)
   return (
@@ -86,10 +88,10 @@ function Row({ s, go }: { s: Service; go(n: BNode): void }) {
         <div><button onClick={(e) => { e.stopPropagation(); go(s.node) }}>{d.label}</button>{d.detail && <small>{d.detail}</small>}
           {(d.status || pattern) && <span className="marks">{d.status && <em className={`s-${d.status}`}>{statuses.find((x) => x.id === d.status)!.name}</em>}{pattern && <em className="pat">{pattern.name}</em>}</span>}</div>
       </div></th>
-      <td>{s.asks.map((a, i) => <p key={i}>{a}</p>)}{s.callers.length > 0 && <small>From {s.callers.join(', ')}</small>}</td>
+      <td>{s.asks.map((a, i) => <Say key={i} {...a} />)}{s.callers.length > 0 && <small className="from-who">From {s.callers.join(', ')}</small>}</td>
       <td>{d.stages?.length ? <><ol>{d.stages.map((g, i) => <li key={i}>{g.name}{g.loop && <small> (repeats)</small>}</li>)}</ol><small className="more">{s.count} steps{s.warns > 0 && <b> {s.warns} to know about</b>}</small></> : <>{d.notes && <p>{d.notes}</p>}<small>No steps added yet</small></>}</td>
       <td><ul>{s.touches.map((t) => <li key={t.id}><i className={`c-${t.cat}`} />{t.name}{t.how.length > 0 && <small> {t.how.join(', ')}</small>}</li>)}</ul></td>
-      <td>{s.gives.map((g, i) => <p key={i}>{g}</p>)}</td>
+      <td>{s.gives.map((g, i) => <Say key={i} {...g} />)}</td>
     </tr>
   )
 }
