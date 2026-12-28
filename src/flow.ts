@@ -4,6 +4,7 @@ import dagre from '@dagrejs/dagre'
 import { H, W } from './kinds'
 import { bent, type P } from './lines'
 import { panel, type Panel } from './steps'
+import { structure } from './structure'
 import { abs, isBox, projectOf, size, useBoard, type BEdge, type BNode, type Board, type Data, type Level, type View } from './store'
 
 /** A drawn line: its path, where its label goes, and where its arrow points. Quiet lines go to supporting parts. */
@@ -35,7 +36,7 @@ function roleOf({ kind, pattern }: Data): number {
 }
 
 /** Links that would lead back to an earlier step, like a reply. Dashed links give way first. */
-function backLinks(edges: BEdge[]): Set<string> {
+export function backLinks(edges: BEdge[]): Set<string> {
   const next = new Map<string, string[]>(), back = new Set<string>()
   const reaches = (from: string, to: string) => {
     const seen = new Set([from]), todo = [from]
@@ -183,7 +184,7 @@ function flowBoard(b: Board): Board {
   const nodes = b.nodes.flatMap((n): BNode[] => {
     if (n.type === 'area') return []
     const r = boxes.get(n.id)
-    if (r) return [{ ...n, position: { x: r.x, y: r.y }, width: r.w, height: r.h, measured: { width: r.w, height: r.h }, data: { ...n.data, guide: guides.get(n.id) } }]
+    if (r) return [{ ...n, draggable: false, position: { x: r.x, y: r.y }, width: r.w, height: r.h, measured: { width: r.w, height: r.h }, data: { ...n.data, guide: guides.get(n.id) } }]
     const area = b.nodes.find((m) => m.id === n.parentId && m.type === 'area')
     const big = scale[levelOf(n.data)], width = W * big, height = H * big
     return [{ ...n, width, height, measured: { width, height }, handles: n.handles?.map((x) => ({ ...x, x: x.x * big, y: x.y * big })), parentId: projectOf(b.nodes, n.id)?.id, position: at.get(n.id) ?? { x: 0, y: 0 }, data: { ...n.data, place: area?.data.label, big, first: !side.has(n.id) && out.has(n.id) && !into.has(n.id) } }]
@@ -193,7 +194,7 @@ function flowBoard(b: Board): Board {
   return result
 }
 
-type Seen = Board & { view: View; open?: string }
+type Seen = Board & { view: View; open?: string; plain?: boolean }
 /** The component whose steps are on screen, if there is one. */
 export const opened = (s: Seen) => (s.view === 'flow' && s.open ? s.nodes.find((n) => n.id === s.open && n.data.stages?.length) : undefined)
 
@@ -208,7 +209,7 @@ function openBoard(base: Board, s: Seen, me: BNode): Board {
   const p: Panel = panel(stages, starts, ends), was = base.nodes.find((n) => n.id === me.id)!, c = abs(base.nodes, was), z = size(was)
   const x0 = c.x + z.w / 2 - p.w / 2, y0 = c.y + z.h / 2 - p.h / 2, near = new Set([me.id, ...p.parts.keys()])
   const nodes = base.nodes.map((n): BNode => {
-    if (n.id === me.id) return { ...n, type: 'steps', parentId: undefined, position: { x: x0, y: y0 }, width: p.w, height: p.h, measured: { width: p.w, height: p.h }, handles: [], zIndex: 200, data: { ...me.data, panel: p } }
+    if (n.id === me.id) return { ...n, type: 'steps', draggable: false, parentId: undefined, position: { x: x0, y: y0 }, width: p.w, height: p.h, measured: { width: p.w, height: p.h }, handles: [], zIndex: 200, data: { ...me.data, panel: p } }
     const at = p.parts.get(n.id)
     return at ? { ...n, parentId: undefined, position: { x: x0 + at.x, y: y0 + at.y }, width: W, height: H, measured: { width: W, height: H }, zIndex: 210, data: { ...n.data, big: 1, near: true, first: false } } : n
   })
@@ -217,10 +218,13 @@ function openBoard(base: Board, s: Seen, me: BNode): Board {
   return out
 }
 
+/** The parts and links being looked at: all of them, or only the structure. */
+export const graph = (s: Seen): Board => (s.plain && s.view === 'flow' ? structure(s) : s)
+
 /** The board as it is on screen, in the view the person chose. */
 export function shown(s: Seen = useBoard.getState()): Board {
   if (s.view === 'boxes') return s
-  const base = flowBoard(s), me = opened(s)
+  const base = flowBoard(graph(s)), me = opened(s)
   return me ? openBoard(base, s, me) : base
 }
 

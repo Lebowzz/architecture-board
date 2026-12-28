@@ -42,12 +42,13 @@ const areaSpot = async (page, name) => { const b = await page.locator('.react-fl
 const tests = {
   'drag between projects, undo, copy mode': () => world(async ({ page, disk }) => {
     const target = async () => { const b = await page.locator('.react-flow__node-project').nth(1).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height * 0.86 } }
+    await page.locator('[data-take="move"]').click()
     await drag(page, await middle(part(page, 'Card payments')), await target()); await saved(page)
     let f = await disk(); assert.equal(projectOf(f, find(f, 'Card payments')[0]), 'Shop next'); assert.equal(find(f, 'Card payments')[0].data.from, 'Shop today')
     assert.ok(f.board.edges.some((e) => e.target === find(f, 'Card payments')[0].id), 'keeps its connections')
     await page.keyboard.press('Control+z'); await saved(page)
     f = await disk(); assert.equal(projectOf(f, find(f, 'Card payments')[0]), 'Shop today')
-    await page.getByRole('button', { name: 'Copy', exact: true }).click()
+    await page.locator('[data-take="copy"]').click()
     await drag(page, await middle(part(page, 'Card payments')), await target()); await saved(page)
     f = await disk(); assert.deepEqual(find(f, 'Card payments').map((n) => projectOf(f, n)).sort(), ['Shop next', 'Shop today'])
   }),
@@ -145,6 +146,45 @@ const tests = {
     assert.equal(await ws('role=controller&token=wrong'), 'refused'); assert.equal(await ws('role=app&window=x', 'https://example.com'), 'refused')
     const { token } = JSON.parse(await readFile(path.join(home, '.server.json'), 'utf8')); assert.equal(await ws(`role=controller&token=${token}`), 'open')
   }),
+  'flow: copy and move to another project, with what follows': () => world(async ({ page, disk }) => {
+    const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), inNext = (f) => f.board.nodes.filter((n) => n.type === 'part' && projectOf(f, n) === 'Shop next'), names = (l) => l.map((n) => n.data.label).sort()
+    const all = async () => { await page.getByRole('button', { name: 'All', exact: true }).click(); await page.waitForTimeout(700) }
+    let f = await disk(); const before = f.board, was = names(inNext(f)), place = (b) => b.nodes.filter((n) => n.id.startsWith('s')).map((n) => [n.id, n.position, n.parentId])
+    // Copying is the default, and dropping on a component connects it there.
+    await drag(page, await middle(at('s8')), await middle(at('n5'))); await page.locator('.toast', { hasText: 'Copied Order emails to Shop next, after Order service' }).waitFor(); await saved(page)
+    f = await disk(); assert.deepEqual(names(inNext(f)), [...was, 'Order emails'].sort()); assert.deepEqual(place(f.board), place(before), 'the first project is as it was')
+    const mail = inNext(f).find((n) => n.data.label === 'Order emails'); assert.equal(mail.data.from, 'Shop today'); assert.ok(f.board.edges.some((e) => e.source === 'n5' && e.target === mail.id))
+    await page.keyboard.press('Control+z')
+    // With what follows: Orders brings stock, the database, emails and payments.
+    await page.locator('[data-take="follow"]').click(); await drag(page, await middle(at('s4')), await middle(at('n5'))); await saved(page)
+    f = await disk(); assert.deepEqual(names(inNext(f)), [...was, 'Orders', 'Stock', 'Shop database', 'Order emails', 'Card payments'].sort())
+    const of = (l) => inNext(f).find((n) => n.data.label === l && n.data.from).id; for (const [a, b] of [['Orders', 'Stock'], ['Stock', 'Shop database'], ['Orders', 'Card payments']]) assert.ok(f.board.edges.some((e) => e.source === of(a) && e.target === of(b)), `${a} to ${b}`)
+    // Again: what is already there is used, not doubled.
+    await all(); await drag(page, await middle(at('s5')), await middle(at('n9'))); await page.locator('.toast', { hasText: 'already there' }).waitFor(); await saved(page)
+    f = await disk(); assert.equal(inNext(f).filter((n) => n.data.label === 'Shop database').length, 1); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z')
+    // Moving leaves behind what others still use.
+    await page.locator('[data-take="move"]').click(); await all(); await drag(page, await middle(at('s7')), await middle(at('n9'))); await saved(page)
+    f = await disk(); assert.equal(projectOf(f, find(f, 'Nightly report')[0]), 'Shop next'); assert.deepEqual(find(f, 'Shop database').map((n) => projectOf(f, n)).sort(), ['Shop next', 'Shop today'])
+    // Dropping it nowhere changes nothing.
+    const now = JSON.stringify(f.board); await all(); await drag(page, await middle(at('s5')), await middle(at('s2'))); await page.waitForTimeout(300); assert.equal(await page.locator('.held').count(), 0); await saved(page); assert.equal(JSON.stringify((await disk()).board), now)
+  }, 'flow'),
+  'structure only, and a new project from another': () => world(async ({ page, disk }) => {
+    const before = JSON.stringify((await disk()).board), labels = async () => (await page.locator('.react-flow__node-part .words b').allTextContents()).sort()
+    await page.locator('[data-take="structure"]').click(); await part(page, 'One big application').waitFor()
+    const seen = await labels(); for (const no of ['Orders ', 'Stock', 'Search', 'Nightly report']) assert.ok(!seen.includes(no), `${no} is left out`)
+    assert.ok(seen.includes('Shop database') && seen.includes('Web shop')); assert.equal(await page.locator('.react-flow__node-part small, .react-flow__node-part .pattern').count(), 0, 'no details')
+    assert.equal(JSON.stringify((await disk()).board), before, 'looking changes nothing')
+    await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop today' }).click(); await page.locator('[data-do="begin-structure"]').click(); await page.locator('.toast', { hasText: 'Started New Shop today' }).waitFor(); await saved(page)
+    let f = await disk(); const mine = (name) => f.board.nodes.filter((n) => n.type === 'part' && projectOf(f, n) === name)
+    assert.deepEqual(mine('New Shop today').map((n) => n.data.label).sort(), ['Card payments', 'Customer', 'Customer login', 'One big application', 'Order emails', 'Product photos', 'Shop database', 'Web shop'])
+    const id = (l) => mine('New Shop today').find((n) => n.data.label === l).id; assert.ok(f.board.edges.some((e) => e.source === id('Web shop') && e.target === id('One big application'))); assert.ok(f.board.edges.some((e) => e.source === id('One big application') && e.target === id('Shop database')))
+    // One resource with the tools inside it.
+    await page.locator('[data-take="tools"]').click(); await page.locator('[data-take="one"]').click(); await drag(page, await middle(page.locator('.react-flow__node[data-id="shop-run"]')), await middle(page.locator('.react-flow__node[data-id="n9"]'))); await saved(page)
+    f = await disk(); for (const l of ['Orders', 'Stock', 'Nightly report']) assert.ok(mine('Shop next').some((n) => n.data.label === l), `${l} came along`); assert.ok(f.board.nodes.some((n) => n.type === 'area' && n.data.label === 'One big application' && projectOf(f, n) === 'Shop next'))
+    await page.locator('[data-take="everything"]').click(); await page.waitForTimeout(600); await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop next' }).first().click(); await page.locator('[data-do="begin-all"]').click(); await saved(page)
+    f = await disk(); const old = mine('Shop next'), copy = mine('New Shop next'); assert.equal(copy.length, old.length)
+    const tool = copy.find((n) => n.data.label === 'Tool server'); assert.ok(tool.data.stages.flatMap((g) => g.steps).flatMap((s) => s.uses ?? []).every((u) => copy.some((n) => n.id === u.id)), 'the steps use the copies')
+  }, 'flow'),
   'services: overview, filter, open steps and come back': () => world(async ({ page, disk }) => {
     const before = JSON.stringify((await disk()).board)
     await page.locator('[data-view="services"]').click(); const row = page.locator('[data-service]').filter({ has: page.locator('th button', { hasText: 'Tool server' }) })
@@ -165,6 +205,8 @@ const tests = {
       const { id } = await call('add_component', { kind: 'cache', name: 'Order cache', status: 'new', pattern: 'cache', importance: 'main', in: area.id })
       assert.ok(await page.locator('.cursor .tag').isVisible(), 'the cursor shows')
       if (existsSync(path.join(root, 'tests/shots'))) await page.screenshot({ path: path.join(root, 'tests/shots/claude.png') })
+      const extra = await call('new_project_from', { id: next.id, name: 'Plan', structure_only: true }); assert.ok((await call('get_board', { project: extra.id })).components.length > 5); await call('undo'); await call('set_view', { view: 'flow', structure_only: true }); await part(page, 'One big application').waitFor(); await call('set_view', { view: 'boxes' })
+      await assert.rejects(call('move', { ids: [db.id], to: next.id, after: db.id }), /after must be/)
       const moved = await call('move', { ids: [db.id], to: next.id, copy: true }); await call('connect', { from: id, to: moved.ids[0], label: 'reads' })
       await saved(page); let f = await disk(); assert.equal(find(f, 'Order cache')[0].data.status, 'new'); assert.equal(find(f, 'Order cache')[0].data.pattern, 'cache'); assert.equal(find(f, 'Order cache')[0].data.level, 'main'); assert.equal(find(f, 'Shop database').length, 2); assert.ok(f.board.edges.some((e) => e.data.label === 'reads'))
       await assert.rejects(call('connect', { from: id, to: 'nope' }), /no.*id|nothing on the board/i)

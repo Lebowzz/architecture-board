@@ -4,6 +4,8 @@ import { H, W, areas, kindOf } from './kinds'
 import { patternOf } from './patterns'
 import { readStages, type Panel, type Stage } from './steps'
 import type { Guide, Route } from './flow'
+import { structure } from './structure'
+import { carry, remap, type Carry } from './carry'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -112,7 +114,7 @@ export function freeSpot(nodes: BNode[], box: BNode, w: number, h: number): XYPo
 }
 
 /** Puts nodes into a box at given absolute positions, remembering the project they left. */
-function settle(nodes: BNode[], spots: Map<string, XYPosition>, box: BNode | undefined): BNode[] {
+export function settle(nodes: BNode[], spots: Map<string, XYPosition>, box: BNode | undefined): BNode[] {
   const origin = box ? abs(nodes, box) : { x: 0, y: 0 }
   const target = box && projectOf(nodes, box.id)
   const moved = withInside(nodes, spots.keys())
@@ -138,7 +140,7 @@ function clone(board: Board, ids: Set<string>, keepFrom = true): Board & { map: 
   const map = new Map([...all].map((id) => [id, uid()]))
   return {
     map,
-    nodes: board.nodes.filter((n) => all.has(n.id)).map((n) => ({
+    nodes: board.nodes.filter((n) => all.has(n.id)).map((n) => remap(n, map)).map((n) => ({
       ...n, id: map.get(n.id)!, parentId: map.get(n.parentId ?? '') ?? n.parentId, selected: ids.has(n.id), dragging: false,
       data: keepFrom ? { ...n.data } : { ...n.data, from: undefined, fromColor: undefined },
     })),
@@ -184,6 +186,8 @@ export const boardText = ({ nodes, edges }: Board) => JSON.stringify({
 /** Services is a list on top of the board, so the board underneath is then the Flow one. */
 export const views = ['flow', 'services', 'boxes'] as const
 export type View = (typeof views)[number]
+const remembered = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
+const keep = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* fine */ } }
 const savedView = (): View => { try { return views.find((v) => v === localStorage.getItem('view')) ?? 'flow' } catch { return 'flow' } }
 
 type State = Board & {
@@ -198,6 +202,18 @@ type State = Board & {
   setOpen(id?: string): void
   setStep(id?: string): void
   setSpot(id?: string): void
+  /** Only the resources are shown, without tools, code and details */
+  plain: boolean
+  setPlain(on: boolean): void
+  /** What dragging to another project takes: also what follows, and in the structure view also the tools inside */
+  follow: boolean; tools: boolean
+  setTake(t: { follow?: boolean; tools?: boolean }): void
+  /** Being dragged to another project in the Flow view */
+  held?: { ids: string[]; lead: string; x: number; y: number; to?: string; after?: string }
+  setHeld(h?: State['held']): void
+  carry(o: Carry): string[]
+  /** Starts a new project from another one */
+  begin(id: string, only: boolean, name?: string): string
   past: Board[]; future: Board[]; mode: 'move' | 'copy'; dropOn?: string; toast?: { text: string; undo?: boolean; n: number }; readOnly?: boolean; by: 'You' | 'Claude'
   onNodesChange: OnNodesChange<BNode>
   onEdgesChange: OnEdgesChange<BEdge>
@@ -234,22 +250,37 @@ export const useBoard = create<State>((set, get) => {
   const rememberTyping = (key: string) => { if (lastPatch !== key) { remember(); lastPatch = key } }
   const only = (nodes: BNode[], ids: Set<string>) => nodes.map((n) => (!!n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) }))
   return {
-    nodes: [], edges: [], past: [], future: [], mode: 'move', by: 'You', view: savedView(),
+    nodes: [], edges: [], past: [], future: [], mode: remembered('mode') === 'move' ? 'move' : 'copy', by: 'You', view: savedView(), plain: remembered('plain') === 'yes', follow: remembered('follow') === 'yes', tools: false,
+    setPlain: (plain) => { keep('plain', plain ? 'yes' : 'no'); get().select([]); set({ plain, open: undefined, step: undefined, spot: undefined, listed: false }) },
+    setTake: (t) => { if (t.follow !== undefined) keep('follow', t.follow ? 'yes' : 'no'); set(t) },
+    setHeld: (held) => set({ held }),
     setOpen: (open) => {
       const listed = get().listed || get().view === 'services'
       if (!open && get().open && get().listed) return get().setView('services')
       if (open && get().view !== 'flow') get().setView('flow')
+      if (open && get().plain) get().setPlain(false)
       set({ open, step: undefined, spot: undefined, listed: !!open && listed })
     },
     setStep: (step) => set({ step }),
     setSpot: (spot) => { get().select([]); set({ spot }) },
     setView: (view) => { try { localStorage.setItem('view', view) } catch { /* fine */ } if (view === 'services') get().select([]); set({ view, dropOn: undefined, open: undefined, step: undefined, listed: false }) },
-    onNodesChange: (c) => set((s) => ({ nodes: c.applyTo(s.nodes) })),
+    // Only the Boxes view shows the saved places, so only there can dragging change them.
+    onNodesChange: (c) => set((s) => {
+      const next = c.applyTo(s.nodes)
+      if (s.view === 'boxes') return { nodes: next }
+      const was = new Map(s.nodes.map((n) => [n.id, n]))
+      const nodes = next.map((n) => {
+        const old = was.get(n.id); if (!old || old === n) return n
+        const back = { ...n, position: old.position, dragging: old.dragging }
+        return (Object.keys(back) as (keyof BNode)[]).every((k) => back[k] === old[k]) ? old : back
+      })
+      return nodes.length === s.nodes.length && nodes.every((n, i) => n === s.nodes[i]) ? s : { nodes }
+    }),
     onEdgesChange: (c) => set((s) => ({ edges: c.applyTo(s.edges) })),
     remember,
     undo: () => { lastPatch = ''; set((s) => (s.past.length ? { ...s.past.at(-1)!, past: s.past.slice(0, -1), future: [now(), ...s.future], toast: undefined } : s)) },
     redo: () => { lastPatch = ''; set((s) => (s.future.length ? { ...s.future[0], future: s.future.slice(1), past: [...s.past, now()], toast: undefined } : s)) },
-    setMode: (mode) => set({ mode }),
+    setMode: (mode) => { keep('mode', mode); set({ mode }) },
     setDropOn: (dropOn) => { if (get().dropOn !== dropOn) set({ dropOn }) },
     say: (text, undo) => set({ toast: { text, undo, n: Date.now() } }),
     hush: () => set({ toast: undefined }),
@@ -332,6 +363,34 @@ export const useBoard = create<State>((set, get) => {
       get().say(`${copy ? 'Copied' : 'Moved'} ${tops.length === 1 ? nodes.find((n) => n.id === tops[0])!.data.label : `${tops.length} components`} to ${name}`, true)
       return tops
     },
+    carry: (o) => {
+      const { nodes, edges } = now(), done = carry({ nodes, edges }, o), name = (id: string) => done.nodes.find((n) => n.id === id)!.data.label
+      if (!done.ids.length) { get().say('There is nothing to take there.'); return [] }
+      remember()
+      const added = done.nodes.filter((n) => n.type === 'part' && !nodes.some((m) => m.id === n.id)).length, n = o.copy ? added : done.nodes.filter((m) => m.type === 'part' && projectOf(done.nodes, m.id)?.id !== projectOf(nodes, m.id)?.id).length
+      set({ nodes: done.nodes, edges: done.edges })
+      get().say(`${o.copy ? 'Copied' : 'Moved'} ${n > 1 ? `${n} components` : name(done.ids[0])} to ${projectOf(done.nodes, o.to)!.data.label}${o.after ? `, after ${name(o.after)}` : ''}${done.reused ? `. ${done.reused} ${done.reused === 1 ? 'was' : 'were'} already there` : ''}${!o.copy && done.left > done.reused ? '. What others still use was copied' : ''}`, true)
+      return done.ids
+    },
+    begin: (id, plain, name) => {
+      const board = now(), old = board.nodes.find((n) => n.id === id)!, roots = board.nodes.filter((n) => n.type === 'project'), used = new Set(roots.map((r) => r.data.color)), free = (l: string) => { let out = l; for (let i = 2; roots.some((r) => r.data.label === out); i++) out = `${l} ${i}`; return out }
+      const label = name ?? free(`New ${old.data.label}`), x = Math.max(0, ...roots.map((r) => r.position.x + size(r).w + 60)), color = colors.find((c) => !used.has(c)) ?? colors[0]
+      remember()
+      let made: string, nodes: BNode[], edges = board.edges
+      if (plain) {
+        const p = make('project', { kind: 'project', label, color }, { x, y: 0 }); made = p.id
+        const all = structure(board).nodes.filter((n) => n.type === 'part' && projectOf(board.nodes, n.id)?.id === id).map((n) => n.id)
+        const done = carry({ nodes: [...board.nodes, p], edges }, { ids: all, to: p.id, copy: true, plain: 'only' })
+        nodes = done.nodes; edges = done.edges
+      } else {
+        const c = clone(board, new Set([id])); made = c.map.get(id)!
+        nodes = [...board.nodes, ...c.nodes.map((n) => (n.id === made ? { ...n, position: { x, y: 0 }, data: { ...n.data, label, color } } : n))]; edges = [...edges, ...c.edges]
+      }
+      const inside = withInside(nodes, [made])
+      set({ nodes: only(sorted(nodes.map((n) => (inside.has(n.id) && n.data.from ? { ...n, data: { ...n.data, from: undefined, fromColor: undefined } } : n))), new Set([made])), edges })
+      get().say(`Started ${label} from ${old.data.label}`, true)
+      return made
+    },
     patch: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)) })) },
     connect: (source, target) => {
       if (source === target || get().edges.some((e) => e.source === source && e.target === target)) return undefined
@@ -360,7 +419,7 @@ export const useBoard = create<State>((set, get) => {
       for (const p of new Set(chosen.map((n) => n.parentId))) nodes = grow(nodes, p)
       set({ nodes: sorted(nodes), edges: [...board.edges, ...c.edges] })
     },
-    show: (b) => { lastPatch = ''; set({ ...b, past: [], future: [], toast: undefined, spot: undefined, open: undefined, step: undefined }) },
+    show: (b) => { lastPatch = ''; set({ ...b, past: [], future: [], toast: undefined, spot: undefined, open: undefined, step: undefined, held: undefined }) },
     replace: (b, text) => { remember(); set({ ...b }); get().say(text, true) },
   }
 })

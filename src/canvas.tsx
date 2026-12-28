@@ -2,18 +2,23 @@ import { Fragment, memo, type CSSProperties } from 'react'
 import { EdgeLabelRenderer, Handle, NodeResizer, Position, getBezierPath, useInternalNode, useViewportStore, type EdgeProps, type NodeProps } from '@xyflow/react'
 import { AreaIcon, H, Shape, W, kindOf } from './kinds'
 import { PatternIcon, patternOf } from './patterns'
-import { opened, trail } from './flow'
+import { graph, opened, trail } from './flow'
 import { SH, SW, type StepKind } from './steps'
-import { statuses, useBoard, type BEdge, type BNode } from './store'
+import { projectOf, statuses, useBoard, type BEdge, type BNode } from './store'
 
 /** Lets long names like get_query_guide break after the underscore. */
 const Breakable = ({ text }: { text: string }) => text.split(/(?<=[_/.])/).map((p, i) => <Fragment key={i}>{i > 0 && <wbr />}{p}</Fragment>)
 
 /** What to keep bright: the selected component or link and everything it touches. In the Flow view, everything before and after it. */
 export function useDim(id: string, edge = false) {
-  return useBoard((s) => {
-    if (opened(s)) return true
-    const parts = s.nodes.filter((n) => n.selected && n.type === 'part'), link = s.edges.find((e) => e.selected)
+  return useBoard((full) => {
+    if (opened(full)) return true
+    const s = { ...full, ...graph(full) }, link = s.edges.find((e) => e.selected)
+    if (full.held) {
+      const bright = (n: string) => full.held!.ids.includes(n) || projectOf(full.nodes, n)?.id === full.held!.to, e = edge && s.edges.find((x) => x.id === id)
+      return e ? !bright(e.source) || !bright(e.target) : !bright(id)
+    }
+    const parts = s.nodes.filter((n) => n.selected && n.type === 'part')
     if (!parts.length && !link && s.spot) {
       const has = (n: string) => s.nodes.some((m) => m.id === n && m.data.pattern === s.spot), e = edge && s.edges.find((x) => x.id === id)
       return e ? !has(e.source) && !has(e.target) : !has(id)
@@ -28,12 +33,12 @@ export function useDim(id: string, edge = false) {
 }
 
 export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
-  const kind = kindOf(data.kind), far = useDim(id), dim = far && !data.near, pattern = patternOf(data.pattern), [t, r, b, l] = kind.pad
+  const kind = kindOf(data.kind), far = useDim(id), target = useBoard((s) => s.held?.after === id), dim = far && !data.near, pattern = patternOf(data.pattern), [t, r, b, l] = kind.pad
   const word = Math.max(...data.label.split(/[\s_/.-]+/).map((w) => w.length), 1), room = (W - l - r) / (word * 0.6)
   const style = { padding: `${t}px ${r}px ${b}px ${l}px`, textAlign: kind.align ?? 'center', '--near': `${Math.min(15, Math.max(10, room))}px`, '--far': `${Math.min(21, Math.max(12, room))}px` } as CSSProperties
   const big = data.big && data.big !== 1 ? { transform: `scale(${data.big})`, transformOrigin: '0 0' } : undefined
   return (
-    <div className={`part c-${kind.cat} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data.status === 'drop' ? 'dropped' : ''} ${pattern ? 'patterned' : ''} ${data.level === 'main' ? 'main' : ''}`} style={big} title={data.notes || undefined}>
+    <div className={`part c-${kind.cat} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data.status === 'drop' ? 'dropped' : ''} ${pattern ? 'patterned' : ''} ${data.level === 'main' ? 'main' : ''} ${target ? 'target' : ''}`} style={big} title={data.notes || undefined}>
       <Shape kind={kind} />
       <div className="words" style={style}><b><Breakable text={data.label} /></b>{data.detail && <small>{data.detail}</small>}</div>
       {data.status && <span className={`status s-${data.status}`}>{statuses.find((s) => s.id === data.status)!.name}</span>}
@@ -107,7 +112,7 @@ function sides(a: { x: number; y: number }, b: { x: number; y: number }): [Side,
 const turn: Record<Side, number> = { top: 90, right: 180, bottom: 270, left: 0 }
 
 export const Link = memo(({ id, source, target, data, selected }: EdgeProps<BEdge>) => {
-  const lit = useBoard((x) => !!selected || x.nodes.some((n) => n.selected && (n.id === source || n.id === target || (x.view === 'flow' && n.type === 'part' && trail(x.edges, n.id).links.has(id)))))
+  const lit = useBoard((x) => !!selected || graph(x).nodes.some((n) => n.selected && (n.id === source || n.id === target || (x.view === 'flow' && n.type === 'part' && trail(graph(x).edges, n.id).links.has(id)))))
   const a = useInternalNode<BNode>(source), b = useInternalNode<BNode>(target), dim = useDim(id, true)
   if (!a || !b) return null
   const pa = a.internals.positionAbsolute, pb = b.internals.positionAbsolute, [sa, sb] = sides(pa, pb)

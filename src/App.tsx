@@ -8,7 +8,8 @@ import { ClaudeCursor, fit, listen, stage } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
 import { UpdateButton, UpdateDialog, look, useUpdates } from './updates'
-import { levelOf, opened, shown } from './flow'
+import { graph, levelOf, opened, shown } from './flow'
+import { following } from './carry'
 import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
 
@@ -54,6 +55,7 @@ function Library() {
 // ---- Right: details of what is selected
 function Details() {
   const nodes = useBoard((s) => s.nodes), edges = useBoard((s) => s.edges), openId = useBoard((s) => s.open), stepId = useBoard((s) => s.step), S = useBoard.getState()
+  const plain = useBoard((s) => s.plain && s.view === 'flow'), follow = useBoard((s) => s.follow), tools = useBoard((s) => s.tools)
   const picked = nodes.filter((n) => n.selected), n = picked.length === 1 ? picked[0] : undefined, link = edges.find((e) => e.selected)
   const name = (id: string) => nodes.find((m) => m.id === id)?.data.label
   if (!picked.length && link) return (
@@ -75,6 +77,8 @@ function Details() {
   )
   if (!picked.length) return null
   const home = new Set(picked.map((p) => projectOf(nodes, p.id)?.id)), others = nodes.filter((m) => m.type === 'project' && !(home.size === 1 && home.has(m.id)))
+  const seen = graph(useBoard.getState()), whole = picked.every((p) => seen.nodes.some((m) => m.id === p.id && m.type === 'part')), later = whole ? following(seen, picked.map((p) => p.id)).size - picked.length : 0
+  const give = (to: string, copy: boolean) => { if (whole) S.carry({ ids, to, copy, follow: follow && later > 0, plain: plain ? (tools ? 'tools' : 'only') : undefined }); else S.send(ids, to, copy) }
   const ids = picked.map((p) => p.id), movable = picked.every((p) => p.type !== 'project')
   const before = n ? edges.filter((e) => e.target === n.id) : [], after = n ? edges.filter((e) => e.source === n.id) : []
   const steps = (title: string, list: BEdge[], end: 'source' | 'target') => list.length > 0 && <><h3>{title}</h3><ul className="links">{list.map((e) => <li key={e.id}><button onClick={() => S.select([e[end]])}><b>{name(e[end])}</b>{e.data?.label ? `: ${e.data.label}` : ''}</button></li>)}</ul></>
@@ -99,7 +103,9 @@ function Details() {
         <label htmlFor="d-notes">Notes</label><textarea id="d-notes" rows={4} value={n.data.notes ?? ''} onChange={(e) => S.patch(n.id, { notes: e.target.value })} />
         {steps('Comes before', before, 'source')}{steps('Comes after', after, 'target')}
       </> : <h2>{picked.length} selected</h2>}
-      {movable && others.length > 0 && <><h3>Send to another project</h3>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => S.send(ids, o.id, false)}>Move</button><button onClick={() => S.send(ids, o.id, true)}>Copy</button></div>)}</>}
+      {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
+      {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
+      <div className="send"><span>A new project</span><button onClick={() => { const to = S.addProject(); give(to, false) }}>Move</button><button onClick={() => { const to = S.addProject(); give(to, true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(o.id, false)}>Move</button><button onClick={() => give(o.id, true)}>Copy</button></div>)}</>}
       <div className="row">{movable && <button onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" onClick={() => S.remove(ids, [])}>Remove</button></div>
     </aside>
   )
@@ -181,13 +187,65 @@ function Toast() {
 
 function Find() {
   const [q, setQ] = useState(''), nodes = useBoard((s) => s.nodes), flow = useReactFlow()
-  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open) }).nodes
+  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open), plain: useBoard((s) => s.plain) }).nodes
   const hits = q.trim() ? on.filter((n) => `${n.data.label} ${n.data.detail ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
   const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); if (view === 'services') useBoard.getState().setView('flow'); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
   return (
     <div className="find">
       <input id="find-board" type="search" placeholder="Find on the board" aria-label="Find on the board" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) go(hits[0]); if (e.key === 'Escape') setQ('') }} />
       {q.trim() && <ul>{hits.map((n) => <li key={n.id}><button onClick={() => go(n)}><b>{n.data.label}</b><small>{projectOf(nodes, n.id)?.data.label}</small></button></li>)}{!hits.length && <li className="none">Nothing found</li>}</ul>}
+    </div>
+  )
+}
+
+// ---- Dragging a part to another project in the Flow view. The part stays where it is, and a note follows the pointer.
+function hold(e: unknown, n: BNode, all: BNode[]) {
+  const S = useBoard.getState(), was = S.held, p = e as MouseEvent & TouchEvent, at = p.touches?.[0] ?? p.changedTouches?.[0] ?? p, seen = graph(S)
+  if (!at || n.type !== 'part' || (was && was.lead !== n.id)) return
+  const lead = all.filter((m) => m.type === 'part').map((m) => m.id), ids = was?.ids ?? [...(S.follow ? following(seen, lead) : lead)]
+  const under = document.elementsFromPoint(at.clientX, at.clientY).map((x) => x.closest('.react-flow__node')).filter((x) => !!x), home = projectOf(S.nodes, n.id)?.id
+  const spot = under.map((x) => S.nodes.find((m) => m.id === x!.getAttribute('data-id'))).find((m) => m?.type === 'part' && projectOf(S.nodes, m.id)?.id !== home)
+  const point = stage.flow!.screenToFlowPosition({ x: at.clientX, y: at.clientY }), box = under.length || document.elementFromPoint(at.clientX, at.clientY)?.closest('.react-flow') ? boxAt(projectsShown(), point)?.id : undefined, to = spot ? projectOf(S.nodes, spot.id)?.id : box
+  S.setHeld({ ids, lead: n.id, x: at.clientX, y: at.clientY, to: to === home ? undefined : to, after: spot?.id })
+  S.setDropOn(to === home ? undefined : to)
+}
+function letGo(flip: boolean) {
+  const S = useBoard.getState(), h = S.held, lead = S.nodes.filter((n) => n.selected && h?.ids.includes(n.id)).map((n) => n.id)
+  S.setHeld(); S.setDropOn(undefined)
+  if (h?.to) S.carry({ ids: lead.includes(h.lead) ? lead : [h.lead], to: h.to, after: h.after, copy: (S.mode === 'copy') !== flip, follow: S.follow, plain: S.plain ? (S.tools ? 'tools' : 'only') : undefined })
+}
+function Held() {
+  const h = useBoard((s) => s.held), nodes = useBoard((s) => s.nodes), mode = useBoard((s) => s.mode)
+  if (!h) return null
+  const name = (id?: string) => nodes.find((n) => n.id === id)?.data.label, more = h.ids.length - 1
+  return <div className="held" role="status" style={{ left: h.x, top: h.y }}><b>{mode === 'copy' ? 'Copy' : 'Move'} {name(h.lead)}{more > 0 ? ` and ${more} more` : ''}</b><span>{h.to ? `To ${name(h.to)}${h.after ? `, after ${name(h.after)}` : ''}` : 'Drop it on another project, or on a component there'}</span></div>
+}
+
+/** What is shown, the patterns, and what dragging to another project does. */
+function Toolbar() {
+  const { view, plain, mode, follow, tools, readOnly } = useBoard(), S = useBoard.getState(), flow = view === 'flow'
+  const pick = (on: boolean, text: string, title: string, go: () => void, key: string) => <button key={key} data-take={key} aria-pressed={on} title={title} onClick={go}>{text}</button>
+  return (
+    <div className="toolbar">
+      {flow && <fieldset className="mode"><legend>What to show</legend>
+        {pick(!plain, 'Everything', 'All components, with their details', () => { S.setPlain(false); void fit() }, 'everything')}
+        {pick(plain, 'Structure only', 'Only the resources and how they connect, without tools, code and details', () => { S.setPlain(true); void fit() }, 'structure')}
+      </fieldset>}
+      {!(plain && flow) && <PatternBar />}
+      {!readOnly && <div className="take"><span>Drag to another project:</span>
+        <fieldset className="mode"><legend>Copy or move</legend>
+          {pick(mode === 'copy', 'Copy', 'The original stays. Hold Alt to move instead.', () => S.setMode('copy'), 'copy')}
+          {pick(mode === 'move', 'Move', 'Takes it out of its project. Hold Alt to copy instead.', () => S.setMode('move'), 'move')}
+        </fieldset>
+        {flow && <fieldset className="mode"><legend>How much to take</legend>
+          {pick(!follow, 'Just it', 'Only the component you drag', () => S.setTake({ follow: false }), 'one')}
+          {pick(follow, 'With what follows', 'Also everything that comes after it', () => S.setTake({ follow: true }), 'follow')}
+        </fieldset>}
+        {flow && plain && mode === 'copy' && <fieldset className="mode"><legend>Tools inside</legend>
+          {pick(!tools, 'Without tools', 'Only the resources you see', () => S.setTake({ tools: false }), 'bare')}
+          {pick(tools, 'With tools', 'Also the tools and code inside them', () => S.setTake({ tools: true }), 'tools')}
+        </fieldset>}
+      </div>}
     </div>
   )
 }
@@ -207,7 +265,7 @@ function PatternBar() {
 }
 
 export function App() {
-  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), board = useMemo(() => shown({ nodes, edges, view, open }), [nodes, edges, view, open])
+  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), board = useMemo(() => shown({ nodes, edges, view, open, plain }), [nodes, edges, view, open, plain]), isOpen = !!opened({ nodes, edges, view, open })
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
   const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [shelf, setShelf] = useState(() => innerWidth > 800), [dead, setDead] = useState('')
   const alt = useRef(false), started = useRef(false)
@@ -230,7 +288,7 @@ export function App() {
       else if (cmd && k === 'd') { e.preventDefault(); B.duplicate(ids) }
       else if (cmd && k === 'a') { e.preventDefault(); B.select(B.nodes.filter((n) => n.type === 'part').map((n) => n.id)) }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); B.remove(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
-      else if (e.key === 'Escape') { if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else B.setSpot() }
+      else if (e.key === 'Escape') { if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else B.setSpot() }
     }
     addEventListener('keydown', key); addEventListener('keyup', key)
     return () => { removeEventListener('keydown', key); removeEventListener('keyup', key) }
@@ -270,17 +328,14 @@ export function App() {
           <button data-view="services" aria-pressed={view === 'services'} title="Everything that does work: what starts it, what it does and what it touches" onClick={() => S.setView('services')}>Services</button>
           <button data-view="boxes" aria-pressed={view === 'boxes'} title="Where each part runs. Drag parts to arrange them." onClick={() => { S.setView('boxes'); void fit() }}>Boxes</button>
         </fieldset>
-        {view === 'boxes' && <fieldset className="mode dragmode" disabled={readOnly}><legend>Dragging to another project</legend>
-          {(['move', 'copy'] as const).map((m) => <button key={m} aria-pressed={mode === m} title={m === 'move' ? 'Dragging between projects moves the component. Hold Alt to copy.' : 'Dragging between projects leaves the original in place.'} onClick={() => S.setMode(m)}>{m === 'move' ? 'Move' : 'Copy'}</button>)}
-        </fieldset>}
         <button className="icon" data-do="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length || readOnly} onClick={S.undo}><svg viewBox="0 0 20 20"><path d="M7 4L3 8l4 4M3 8h9a5 5 0 0 1 0 9H8" /></svg></button>
         <button className="icon" data-do="redo" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length || readOnly} onClick={S.redo}><svg viewBox="0 0 20 20"><path d="M13 4l4 4-4 4M17 8H8a5 5 0 0 0 0 9h4" /></svg></button>
         <button data-do="versions" aria-pressed={history} onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(!history); void disk.loadVersions().catch(oops) }}>Versions</button>
       </header>
-      {view !== 'services' && <PatternBar />}
+      {view !== 'services' && <Toolbar />}
       <div className="body">
         {shelf && !readOnly && view !== 'services' && <Library />}
-        <main className={`stage ${view} ${opened({ nodes, edges, view, open }) ? 'opened' : ''} ${far ? 'far' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
+        <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${far ? 'far' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
           onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); place(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
           <ReactFlow<BNode, BEdge> nodes={board.nodes} edges={board.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
             onPaneClick={() => S.setOpen()}
@@ -298,8 +353,9 @@ export function App() {
               const to = document.elementsFromPoint(p.clientX, p.clientY).map((x) => x.closest('.react-flow__node-part')?.getAttribute('data-id')).find(Boolean)
               if (to) S.connect(c.fromNode.id, to)
             }} connectionMode={ConnectionMode.Loose} connectionRadius={36}
-            onNodeDragStart={() => S.remember()} onNodeDrag={over} onNodeDragStop={(_, __, all) => S.drop(all.map((n) => n.id), mode === 'copy' || alt.current)}
-            nodesDraggable={!readOnly && view === 'boxes'} nodesConnectable={!readOnly} selectNodesOnDrag={false} elevateNodesOnSelect={false} zIndexMode="manual" selectionMode={SelectionMode.Partial}
+            onNodeDragStart={(e, n, all) => { if (view === 'boxes') S.remember(); else hold(e, n, all) }} onNodeDrag={(e, n, all) => (view === 'boxes' ? over(e, n, all) : hold(e, n, all))}
+            onNodeDragStop={(_, __, all) => { if (view === 'boxes') S.drop(all.map((n) => n.id), (mode === 'copy') !== alt.current); else letGo(alt.current) }} nodeDragThreshold={5}
+            nodesDraggable={!readOnly && !isOpen} nodesConnectable={!readOnly && !(plain && view === 'flow')} selectNodesOnDrag={false} elevateNodesOnSelect={false} zIndexMode="manual" selectionMode={SelectionMode.Partial}
             deleteKeyCode={null} minZoom={0.08} maxZoom={2.2} fitView proOptions={{ hideAttribution: false }}>
             <Background variant={BackgroundVariant.Dots} gap={24} size={1.6} />
             <Controls showInteractive={false} />
@@ -315,6 +371,7 @@ export function App() {
       </div>
       {ask && <Ask q={ask} done={() => setAsk(undefined)} />}
       <UpdateDialog />
+      <Held />
       <ClaudeCursor />
     </div>
   )

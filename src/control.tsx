@@ -142,15 +142,26 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
       if (n.type === 'project') throw new Refuse('A project cannot go inside something else.')
       if (withInside(nodesNow(), [n.id]).has(to.id)) throw new Refuse(`${n.data.label} cannot go inside itself.`)
     }
+    const parts = ids.every((n) => n.type === 'part'), after = a.after === undefined ? undefined : node(a.after), away = ids.every((n) => projectOf(nodesNow(), n.id)?.id !== projectOf(nodesNow(), to.id)?.id)
+    if ((a.follow || after) && !(parts && away)) throw new Refuse('follow and after only work for components that go to another project.')
+    if (after && (after.type !== 'part' || projectOf(nodesNow(), after.id)?.id !== projectOf(nodesNow(), to.id)?.id)) throw new Refuse('after must be a component in the project they go to.')
     const f = rect(ids[0].id), t = rect(to.id), s = freeSpot(nodesNow().filter((n) => n.id !== ids[0].id), to, f.w, f.h)
     const land = inFlow() ? t : { x: t.x + s.x, y: t.y + s.y, w: f.w, h: f.h }
     await show([f, land]); await toNode(ids[0].id); await press()
     useCursor.setState({ carry: ids[0].type === 'part' ? ids[0].data.kind : 'area' }); S().setDropOn(inFlow() ? projectOf(nodesNow(), to.id)?.id : to.id)
     await toPoint({ x: land.x + land.w / 2, y: land.y + (ids[0].type === 'part' ? land.h / 2 : 18) })
     useCursor.setState({ carry: undefined }); S().setDropOn(undefined)
-    const out = S().send(ids.map((n) => n.id), to.id, !!a.copy)
+    const out = a.follow || after ? S().carry({ ids: ids.map((n) => n.id), to: to.id, copy: !!a.copy, follow: !!a.follow, after: after?.id }) : S().send(ids.map((n) => n.id), to.id, !!a.copy)
     await press()
     return { ids: out }
+  },
+  new_project_from: async (a) => {
+    const n = node(a.id); if (n.type !== 'project') throw new Refuse('id must be the id of a project.')
+    const name = a.name === undefined ? undefined : need(a.name, 'name')
+    await show([rect(n.id)]); await toNode(n.id); await press()
+    const id = useBoard.getState().begin(n.id, !!a.structure_only, name)
+    await show([rect(id)], true)
+    return { id }
   },
   connect: async (a) => {
     const f = node(a.from), t = node(a.to)
@@ -190,8 +201,10 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
   },
   set_view: async (a) => {
     if (!views.includes(a.view)) throw new Refuse(`view must be one of: ${views.join(', ')}.`)
-    await toElement(document.querySelector(`[data-view="${a.view}"]`)); useBoard.getState().setView(a.view); await fit()
-    return { view: a.view }
+    await toElement(document.querySelector(`[data-view="${a.view}"]`)); useBoard.getState().setView(a.view)
+    if (a.view === 'flow') { await wait(100); await toElement(document.querySelector(`[data-take="${a.structure_only ? 'structure' : 'everything'}"]`)); useBoard.getState().setPlain(!!a.structure_only) } else if (a.structure_only) throw new Refuse('structure_only works in the flow view.')
+    await fit()
+    return { view: a.view, structure_only: !!a.structure_only }
   },
   get_steps: async (a) => ({ stages: node(a.id).data.stages ?? [] }),
   set_steps: async (a) => {
@@ -224,9 +237,9 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
   list_versions: async () => { await useDisk.getState().flush(); await useDisk.getState().loadVersions(); return { versions: useDisk.getState().versions } },
   restore_version: async (a) => { await toElement(document.querySelector('[data-do="versions"]')); return { restored: await useDisk.getState().restore(need(a.id, 'id'), 'Claude') } },
 }
-const onBoard = new Set(['add_component', 'add_area', 'add_project', 'update', 'move', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
+const onBoard = new Set(['add_component', 'add_area', 'add_project', 'update', 'move', 'new_project_from', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
 const words: Record<string, string> = {
-  get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', connect: 'Connecting',
+  get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', new_project_from: 'Starting a project', connect: 'Connecting',
   update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', set_view: 'Changing the view', get_steps: 'Reading the steps', set_steps: 'Writing the steps', show_steps: 'Opening the steps', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
   save_version: 'Saving a version', list_versions: 'Reading versions', restore_version: 'Going back to a version',
 }
@@ -245,6 +258,7 @@ async function run(m: { id: string; cmd: string; args: any; by: string }) {
     useBoard.setState({ by: 'Claude' })
     // These point at things on the board, which the Services list covers.
     if (useBoard.getState().view === 'services' && onBoard.has(m.cmd)) { useBoard.getState().setView('flow'); await wait(250) }
+    if (useBoard.getState().plain && onBoard.has(m.cmd)) { useBoard.getState().setPlain(false); await wait(250) }
     const result = await job(m.args ?? {})
     return { id: m.id, ok: true, result }
   } catch (e) {
