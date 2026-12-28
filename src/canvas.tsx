@@ -84,9 +84,9 @@ export const Steps = memo(({ id, data }: NodeProps<BNode>) => {
   const lit = (w: { part?: string; step?: string }) => !!w.part && (step ? w.step === step : chosen === w.part), quiet = step || chosen
   return (
     <div className="steps" style={{ width: p.w, height: p.h }}>
-      <header><b>{data.label}</b><span>{data.detail ? `${data.detail}. ` : ''}Click a step to see what it does.</span><button onClick={(e) => { e.stopPropagation(); S.setOpen() }}>{listed ? 'Back to services' : 'Close'}</button></header>
+      <header><b>{data.label}</b><span>{data.detail ? `${data.detail}. ` : ''}Click a step to see what it does.</span><button data-do="close-steps" onClick={(e) => { e.stopPropagation(); S.setOpen() }}>{listed ? 'Back to services' : 'Close'}</button></header>
       {p.rows.map((r, i) => <div key={i} className={`stagebox ${r.loop ? 'loop' : ''}`} style={{ left: r.x, top: r.y, width: r.w, height: r.h }}><b>{i + 1}. {r.name}</b></div>)}
-      <svg width={p.w} height={p.h} aria-hidden="true">{p.wires.map((w, i) => <g key={i} className={`wire ${w.part ? `out c-${cat(w.part)}` : ''} ${w.loop ? 'again' : ''} ${lit(w) ? 'lit' : quiet && w.part ? 'quiet' : ''}`}><path d={w.d} /><path className="end" d="M0 0L-10 -5L-10 5Z" transform={`translate(${w.tip.x} ${w.tip.y}) rotate(${w.tip.turn})`} /></g>)}</svg>
+      <svg width={p.w} height={p.h} aria-hidden="true">{p.wires.map((w, i) => <g key={i} className={`wire ${w.part ? `out c-${cat(w.part)}` : ''} ${w.loop ? 'again' : ''} ${lit(w) ? 'lit' : quiet && w.part ? 'quiet' : ''}`}><path d={w.d} />{lit(w) && <path className="stream" d={w.d} />}<path className="end" d="M0 0L-10 -5L-10 5Z" transform={`translate(${w.tip.x} ${w.tip.y}) rotate(${w.tip.turn})`} /></g>)}</svg>
       {p.wires.map((w, i) => w.label && <span key={i} className="linklabel" style={{ transform: `translate(-50%,-50%) translate(${w.label.x}px,${w.label.y}px)` }}>{w.label.text}</span>)}
       {p.steps.map((s) => (
         <button key={s.id} data-step={s.id} className={`step k-${s.kind} c-${stepCat[s.kind]} ${chosen && !s.uses?.some((u) => u.id === chosen) ? 'faded' : ''}`} aria-pressed={step === s.id} style={{ left: s.x, top: s.y, width: SW, height: SH }} onClick={(e) => { e.stopPropagation(); S.select([]); S.setStep(step === s.id ? undefined : s.id) }}>
@@ -98,9 +98,9 @@ export const Steps = memo(({ id, data }: NodeProps<BNode>) => {
 })
 
 type Side = Position
-const mid = (n: { x: number; y: number }, s: Side, k = 1) => ({
-  x: n.x + (s === Position.Left ? 0 : s === Position.Right ? W : W / 2) * k,
-  y: n.y + (s === Position.Top ? 0 : s === Position.Bottom ? H : H / 2) * k,
+const mid = (n: { x: number; y: number }, s: Side, w: number, h: number) => ({
+  x: n.x + (s === Position.Left ? 0 : s === Position.Right ? w : w / 2),
+  y: n.y + (s === Position.Top ? 0 : s === Position.Bottom ? h : h / 2),
 })
 /** Picks the sides that face each other, and goes around when something would sit in between. */
 function sides(a: { x: number; y: number }, b: { x: number; y: number }): [Side, Side] {
@@ -114,10 +114,14 @@ const turn: Record<Side, number> = { top: 90, right: 180, bottom: 270, left: 0 }
 
 export const Link = memo(({ id, source, target, data, selected }: EdgeProps<BEdge>) => {
   const lit = useBoard((x) => !!selected || graph(x).nodes.some((n) => n.selected && (n.id === source || n.id === target || (x.view === 'flow' && n.type === 'part' && trail(graph(x).edges, n.id).links.has(id)))))
+  // With a whole project selected, everything in it moves.
+  const moving = useBoard((x) => lit || (!!x.nodes.length && x.nodes.some((n) => n.selected && n.type === 'project' && projectOf(x.nodes, source)?.id === n.id && projectOf(x.nodes, target)?.id === n.id)))
   const a = useInternalNode<BNode>(source), b = useInternalNode<BNode>(target), dim = useDim(id, true)
   if (!a || !b) return null
-  const pa = a.internals.positionAbsolute, pb = b.internals.positionAbsolute, [sa, sb] = sides(pa, pb)
-  const s = mid(pa, sa, a.data.big), t = mid(pb, sb, b.data.big)
+  const pa = a.internals.positionAbsolute, pb = b.internals.positionAbsolute
+  // Areas have their own size; what counts is where the middles are.
+  const big = (n: typeof a) => (n.type === 'area' ? [n.measured.width ?? W, n.measured.height ?? H] : [W * (n.data.big ?? 1), H * (n.data.big ?? 1)]), [aw, ah] = big(a), [bw, bh] = big(b)
+  const [sa, sb] = sides({ x: pa.x + (aw - W) / 2, y: pa.y + (ah - H) / 2 }, { x: pb.x + (bw - W) / 2, y: pb.y + (bh - H) / 2 }), s = mid(pa, sa, aw, ah), t = mid(pb, sb, bw, bh)
   /** A short gap has no room for the words; they show once the link or one of its ends is selected. */
   const tight = sa === Position.Right !== (sb === Position.Right) && Math.abs(t.x - s.x) < (data?.label?.length ?? 0) * 6.5 + 26
   // Both ends on the same side: loop around with a clear bulge.
@@ -130,6 +134,7 @@ export const Link = memo(({ id, source, target, data, selected }: EdgeProps<BEdg
     <>
       <path d={path} className="react-flow__edge-interaction" fill="none" stroke="transparent" strokeWidth={18} />
       <path d={path} className={`link ${lit ? 'lit' : ''} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data?.dashed ? 'dashed' : ''} ${route?.quiet ? 'quiet' : ''}`} />
+      {moving && <path d={path} className="stream" />}
       <path d="M0 0L-11 -5.500L-11 5.500Z" transform={`${route ? `translate(${route.tx} ${route.ty}) rotate(${route.turn})` : `translate(${t.x} ${t.y}) rotate(${turn[sb]})`}`} className={`tip ${route?.quiet ? 'quiet' : ''} ${lit ? 'lit' : ''} ${selected ? 'on' : ''} ${dim ? 'dim' : ''}`} />
       {data?.label && ((route ? !route.quiet : !tight) || lit) && <EdgeLabelRenderer><span className={`linklabel ${selected ? 'on' : ''} ${dim ? 'dim' : ''}`} style={{ transform: `translate(-50%,-50%) translate(${x}px,${y}px)` }}>{data.label}</span></EdgeLabelRenderer>}
     </>

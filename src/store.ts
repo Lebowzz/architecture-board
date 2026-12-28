@@ -8,6 +8,7 @@ import { structure } from './structure'
 import { carry, remap, type Carry } from './carry'
 import { clipOf, paste, readClip } from './clip'
 import { libraries, libraryBoard } from './libraries'
+import { joined, joins, keepOrder, takeOver } from './gap'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -24,6 +25,8 @@ export type Data = {
   level?: Level
   /** The steps inside it, for a workflow */
   stages?: Stage[]
+  /** The parts it came after, before something in between was removed, and the role of what was removed. Only used to place it in Flow */
+  after?: { id: string; via?: string }[]
   /** Of a project: its place among the projects in Flow and Services. Without one, Boxes decides, left to right. */
   order?: number
   /** The project a component came from, once it has left it */
@@ -168,7 +171,7 @@ export function parseBoard(text: string): Board {
     const kind = n.type === 'part' ? kindOf(d.kind).id : n.type === 'area' ? (areas.some((a) => a.id === d.kind) ? d.kind : 'zone') : 'project'
     const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined)
     const node = make(n.type, {
-      kind, order: n.type === 'project' && Number.isFinite(d.order) ? d.order : undefined, label: str(d.label) ?? 'Untitled', detail: str(d.detail), notes: str(d.notes), from: str(d.from), fromColor: hex(d.fromColor),
+      after: Array.isArray(d.after) && d.after.length ? d.after.filter((a: any) => typeof a?.id === 'string').slice(0, 200).map((a: any) => ({ id: a.id, via: str(a.via) })) : undefined, kind, order: n.type === 'project' && Number.isFinite(d.order) ? d.order : undefined, label: str(d.label) ?? 'Untitled', detail: str(d.detail), notes: str(d.notes), from: str(d.from), fromColor: hex(d.fromColor),
       color: hex(d.color) ?? (n.type === 'project' ? colors[0] : undefined), status: statuses.find((s) => s.id === d.status)?.id, pattern: n.type === 'part' ? patternOf(d.pattern)?.id : undefined, level: n.type === 'part' ? levels.find((l) => l.id === d.level)?.id : undefined, stages: n.type === 'part' && d.stages !== undefined ? readStages(d.stages) : undefined,
     }, { x: num(n.position?.x, 0), y: num(n.position?.y, 0) }, { id: n.id, parentId: str(n.parentId) })
     if (n.type !== 'part') { node.width = num(n.width, node.width!); node.height = num(n.height, node.height!) }
@@ -247,7 +250,11 @@ type State = Board & {
   connect(source: string, target: string): string | undefined
   patchEdge(id: string, data: Partial<NonNullable<BEdge['data']>>): void
   flip(id: string): void
-  remove(nodeIds: string[], edgeIds: string[]): void
+  selectEdge(id: string): void
+  /** `join` connects what was before a removed part to what came after it */
+  remove(nodeIds: string[], edgeIds: string[], join?: boolean): void
+  /** Puts `id` where `old` was: it takes over the connections, and `old` goes */
+  takePlace(id: string, old: string): void
   duplicate(ids: string[]): void
   /** What to put on the clipboard for these. Cutting takes them off the board. */
   clip(ids: string[], cut?: boolean): { text: string; names: string[] } | undefined
@@ -437,18 +444,27 @@ export const useBoard = create<State>((set, get) => {
       if (source === target || get().edges.some((e) => e.source === source && e.target === target)) return undefined
       remember()
       const id = uid()
-      set((s) => ({ nodes: only(s.nodes, new Set()), edges: [...s.edges.map((e) => ({ ...e, selected: false })), { id, type: 'link', source, target, zIndex: 5, data: {}, selected: true }] }))
+      // A real connection says better where the target belongs than what it once came after.
+      set((s) => ({ nodes: only(s.nodes, new Set()).map((n) => (n.id === target && n.data.after ? { ...n, data: { ...n.data, after: undefined } } : n)), edges: [...s.edges.map((e) => ({ ...e, selected: false })), { id, type: 'link', source, target, zIndex: 5, data: {}, selected: true }] }))
       return id
     },
     patchEdge: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => ({ edges: s.edges.map((e) => (e.id === id ? { ...e, data: { ...e.data, ...data } } : e)) })) },
     flip: (id) => { remember(); set((s) => ({ edges: s.edges.map((e) => (e.id === id ? { ...e, source: e.target, target: e.source } : e)) })) },
-    remove: (nodeIds, edgeIds) => {
+    selectEdge: (id) => set((s) => ({ nodes: only(s.nodes, new Set()), edges: s.edges.map((e) => (!!e.selected === (e.id === id) ? e : { ...e, selected: e.id === id })) })),
+    takePlace: (id, old) => {
+      const board = now(), name = (x: string) => board.nodes.find((n) => n.id === x)!.data.label
+      remember()
+      const next = takeOver(board, id, old)
+      set({ ...next, nodes: only(next.nodes, new Set([id])) })
+      get().say(`${name(id)} took the place of ${name(old)}`, true)
+    },
+    remove: (nodeIds, edgeIds, join) => {
       if (!nodeIds.length && !edgeIds.length) return
       remember()
-      const { nodes, edges } = now(), gone = withInside(nodes, nodeIds), cut = new Set(edgeIds)
-      set({ nodes: nodes.filter((n) => !gone.has(n.id)), edges: edges.filter((e) => !cut.has(e.id) && !gone.has(e.source) && !gone.has(e.target)) })
+      const { nodes } = now(), gone = withInside(nodes, nodeIds), pairs = join && nodeIds.length === 1 ? joins(now(), nodeIds[0]) : [], next = keepOrder(now(), gone, new Set(edgeIds))
+      set(joined(next, pairs))
       const lead = nodes.find((n) => n.id === nodeIds[0]), extra = gone.size - nodeIds.length
-      get().say(!lead ? 'Removed the connection' : nodeIds.length > 1 ? `Removed ${gone.size} components` : `Removed ${lead.data.label}${extra ? ` and the ${extra} inside it` : ''}`, true)
+      get().say(!lead ? (edgeIds.length > 1 ? `Removed ${edgeIds.length} connections` : 'Removed the connection') : nodeIds.length > 1 ? `Removed ${gone.size} components` : `Removed ${lead.data.label}${extra ? ` and the ${extra} inside it` : ''}`, true)
     },
     duplicate: (ids) => {
       const board = now(), chosen = board.nodes.filter((n) => ids.includes(n.id) && n.type !== 'project')

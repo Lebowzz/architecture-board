@@ -48,6 +48,7 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | `new_project_from` | Starts a new project from another one, with everything or only its structure |
 | `connect`, `update_connection` | Draw or change a connection |
 | `remove` | Deletes things; a box takes its contents along |
+| `take_place` | Puts one component in the place of another, with its connections |
 | `focus` | Moves your view to certain things |
 | `set_view` | Switches between the Flow, Services and Boxes views |
 | `get_steps`, `set_steps`, `show_steps` | Read, write or open the steps inside a component |

@@ -20,6 +20,7 @@ try {
   /** A window of the app. Pictures are sharper than their size, for good screens. */
   const open = async (width, height, address = url) => {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1.5, colorScheme: 'light' }), page = await context.newPage()
+    await context.addInitScript(() => localStorage.setItem('tours', '{"offer":"done"}'))
     await page.goto(address); await page.waitForTimeout(1500)
     return page
   }
@@ -27,7 +28,18 @@ try {
   const board = await open(1360, 850)
   await board.locator('.part').first().waitFor()
   await board.locator('[data-view="flow"]').click()
+  const pick = async (name) => { await board.locator('.react-flow__node-part', { hasText: name }).first().click(); await board.locator('.react-flow__controls-fitview').click(); await board.mouse.move(5, 5) }
+  await pick('Orders')
   await shoot(board, 'flow')
+
+  await board.keyboard.press('Escape')
+  await board.locator('.react-flow__node-part', { hasText: 'Stock' }).first().click({ button: 'right' }); await board.locator('.rightmenu').waitFor()
+  await shoot(board, 'menu')
+  await board.keyboard.press('Escape')
+
+  await board.locator('header [data-do="tours"].icon').click(); await board.locator('.tourlist').waitFor()
+  await shoot(board, 'tours')
+  await board.locator('[data-do="not-now"]').click(); await board.keyboard.press('Escape')
 
   await board.locator('.react-flow__node-part', { hasText: 'Tool server' }).click(); await board.locator('.steps').waitFor()
   await shoot(board, 'steps')

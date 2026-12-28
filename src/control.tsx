@@ -11,6 +11,7 @@ import { useDisk, windowId } from './disk'
 import { example } from './example'
 import { picture } from './picture'
 import { meet } from './updates'
+import { practising } from './practice/boundary'
 
 export const stage: { flow?: ReactFlowInstance<BNode, BEdge> } = {}
 type Cursor = { on: boolean; x: number; y: number; name: string; doing: string; says?: string; press: boolean; carry?: string; stopped: boolean }
@@ -207,8 +208,16 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     const first = nodes[0] ?? link(edges[0])!.source
     await show([rect(first)]); await toNode(first); await press()
     const before = useBoard.getState().nodes.length + useBoard.getState().edges.length
-    useBoard.getState().remove(nodes, edges)
+    if (a.join && (nodes.length !== 1 || edges.length || node(nodes[0]).type !== 'part')) throw new Refuse('join works for one component at a time.')
+    useBoard.getState().remove(nodes, edges, !!a.join)
     return { removed: before - useBoard.getState().nodes.length - useBoard.getState().edges.length }
+  },
+  take_place: async (a) => {
+    const n = node(a.id), old = node(a.of)
+    if (n.type !== 'part' || old.type !== 'part' || n.id === old.id || projectOf(nodesNow(), n.id)?.id !== projectOf(nodesNow(), old.id)?.id) throw new Refuse('id and of must be two different components of the same project.')
+    await show([rect(n.id), rect(old.id)]); await toNode(n.id); await press(); await toNode(old.id); await press()
+    useBoard.getState().takePlace(n.id, old.id); await wait(80); await show([rect(n.id)])
+    return { id: n.id, connections: useBoard.getState().edges.filter((e) => e.source === n.id || e.target === n.id).length }
   },
   focus: async (a) => {
     const ids = idList(a.ids ?? [], 0).map((i) => node(i).id)
@@ -262,9 +271,9 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
   list_versions: async () => { await useDisk.getState().flush(); await useDisk.getState().loadVersions(); return { versions: useDisk.getState().versions } },
   restore_version: async (a) => { await toElement(document.querySelector('[data-do="versions"]')); return { restored: await useDisk.getState().restore(need(a.id, 'id'), 'Claude') } },
 }
-const onBoard = new Set(['add_component', 'add_area', 'add_project', 'update', 'move', 'new_project_from', 'add_library', 'move_project', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
+const onBoard = new Set(['add_component', 'add_area', 'add_project', 'update', 'move', 'new_project_from', 'add_library', 'move_project', 'take_place', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
 const words: Record<string, string> = {
-  get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', new_project_from: 'Starting a project', add_library: 'Adding a library', move_project: 'Moving a project', connect: 'Connecting',
+  get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', new_project_from: 'Starting a project', add_library: 'Adding a library', move_project: 'Moving a project', take_place: 'Replacing a component', connect: 'Connecting',
   update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', set_view: 'Changing the view', get_steps: 'Reading the steps', set_steps: 'Writing the steps', show_steps: 'Opening the steps', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
   save_version: 'Saving a version', list_versions: 'Reading versions', restore_version: 'Going back to a version',
 }
@@ -302,6 +311,8 @@ async function run(m: { id: string; cmd: string; args: any; board?: string; by: 
 }
 
 export function listen() {
+  // Claude works on real boards only.
+  if (practising) return
   const ws = new WebSocket(`ws://${location.host}/ws?role=app&window=${windowId}`)
   let line = Promise.resolve()
   const board = () => { if (ws.readyState === 1) ws.send(JSON.stringify({ event: 'board', name: useDisk.getState().name })) }, off = useDisk.subscribe((s, p) => { if (s.name !== p.name) board() })

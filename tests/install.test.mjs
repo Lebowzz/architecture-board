@@ -38,7 +38,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true } catch { retur
 /** Opens a copy of the shortcut the way a click does, but without the app's window. */
 const start = async () => {
   await cp(lnk, dir('temp', 'click.lnk'))
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', `$l = (New-Object -ComObject Shell.Application).NameSpace($env:TEMP).ParseName('click.lnk').GetLink; $l.Arguments += ' --no-window'; $l.Save(); Start-Process (Join-Path $env:TEMP 'click.lnk') -Wait`], { env: { ...env, Path: process.env.PATH }, windowsHide: true })
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', `$l = (New-Object -ComObject Shell.Application).NameSpace($env:TEMP).ParseName('click.lnk').GetLink; $l.Arguments += ' --no-window'; $l.Save(); Start-Process (Join-Path $env:TEMP 'click.lnk')`], { env: { ...env, Path: process.env.PATH }, windowsHide: true })
   for (let i = 0; i < 100 && !(await info()).pid; i++) await new Promise((r) => setTimeout(r, 100))
   return info()
 }
@@ -90,7 +90,7 @@ try {
   pid = (await start()).pid; assert.ok(alive(pid)); const { port } = await info(), url = `http://127.0.0.1:${port}`, api = async (p) => (await fetch(`${url}/api/${p}`)).json()
   assert.equal((await api('update/now')).state, 'current')
   for (const channel of ['msedge', 'chrome']) try { browser ??= await chromium.launch({ channel }) } catch { /* next */ }
-  const page = await browser.newPage(); await page.goto(url); await page.locator('.part').first().waitFor(); await page.waitForFunction(() => document.querySelector('.saved')?.textContent === 'Saved')
+  const page = await browser.newPage(); await page.addInitScript(() => localStorage.setItem('tours', '{"offer":"done"}')); await page.goto(url); await page.locator('.part').first().waitFor(); await page.waitForFunction(() => document.querySelector('.saved')?.textContent === 'Saved')
   step('the shortcut starts the app without a window of its own, and it is up to date')
 
   const pkg = dir('dev', 'package.json'); await writeFile(pkg, (await readFile(pkg, 'utf8')).replace(/"version": "[^"]+"/, '"version": "9.9.9"')); git(dir('dev'), 'commit', '--quiet', '-am', 'Newer'); git(dir('dev'), 'push', '--quiet', 'origin', 'main')

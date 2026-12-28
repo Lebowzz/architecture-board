@@ -2,7 +2,7 @@
 
 Architecture board is a drawing app for how software fits together. You drag components such as apps, databases and AI models onto a board, connect them, and see what depends on what.
 
-![A board with two projects, Shop today and Shop next. Each reads from left to right, from the customer to the data, and components are marked New, Rework, Keep or Drop.](docs/images/flow.png)
+![A board with two projects, Shop today and Shop next, each reading from left to right. The Orders component is selected: everything it depends on, and everything that depends on it, stays bright.](docs/images/flow.png)
 
 **Who it is for:** anyone who has to understand, explain or change a software system. You do not need to write code to use it.
 
@@ -118,7 +118,13 @@ One session can also work with several boards, up to four. Tell it which ones, f
 
 ## How to use it
 
-The app starts with an example, a made-up shop. Try things on it: Ctrl+Z undoes them.
+### Learn by doing
+
+The first time, the app offers you a guided tour. **First steps** is the one to begin with: you add a component, connect it, and see what depends on what. You do the real thing on the real screens, on a made-up practice board, so your own boards are not touched. To find the tours again, press the question mark at the top right.
+
+![The list of guided tours. First steps comes first, followed by tours for planning something new and for looking after your boards.](docs/images/tours.png)
+
+The app also starts with an example, a made-up shop. Try things on it: Ctrl+Z undoes them.
 
 ### Three ways to look at a board
 
@@ -138,6 +144,12 @@ Some components have steps inside. In Flow, click one that says how many steps i
 
 ![Tool server opened in place. It shows three stages, Understand the request, Do it and Answer, with lines to the components each step uses.](docs/images/steps.png)
 
+### Right-click for more
+
+Right-click a component, a connection, a project or the empty board to see what you can do with it.
+
+![The menu of the Stock component, with Connect to, Take the place of, Copy, Cut, Duplicate, a decision, an importance, and Remove.](docs/images/menu.png)
+
 ### Everything you can do
 
 **Draw**
@@ -146,6 +158,9 @@ Some components have steps inside. In Flow, click one that says how many steps i
 |---|---|
 | Add a component | Drag it from the left, or click it |
 | Connect two components | Point at one, then drag from a blue dot to the other |
+| Connect without dragging | Right-click a component, choose **Connect to…**, then click the other one |
+| Replace a component | Right-click the new one, choose **Take the place of…**, then click the old one. It takes over the connections, and the old one goes |
+| Remove a component in the middle | Delete keeps the rest in order. Right-click and choose **Remove, and join what is around it** to connect the two sides as well |
 | Edit, mark as Keep, Rework, Drop or New | Click it and use the panel on the right |
 | Make main software stand out | Click the component and choose Main, Normal or Supporting. In Flow, main ones are bigger, and supporting ones move below |
 | Mark a design pattern, such as Adapter | Click the component and choose it under Design pattern |
@@ -156,7 +171,7 @@ Some components have steps inside. In Flow, click one that says how many steps i
 | To do this | Do that |
 |---|---|
 | Change the view | Choose Flow, Services or Boxes at the top |
-| See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright |
+| See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright, and moving dots show which way things go. Click a project's name to see that for all of it |
 | See the steps inside a workflow | In Flow, click a component that says how many steps it has. In Services, click a row. Click a step for details, and Esc to go back. Claude can add the steps |
 | See where a component runs | Click it to see what it **runs in**, or click a resource to see what is **inside it** |
 | See where a pattern is used | Click it in the Patterns bar at the top |
@@ -252,6 +267,7 @@ npm run start:test
 - `src/`: the app (React, React Flow). Component shapes are in `src/kinds.tsx`.
 - `server/`: the local server, which keeps the files. It only listens on this computer.
 - `mcp/`: the MCP server. [PROTOCOL.md](PROTOCOL.md) describes how the three talk.
+- `src/practice/`: the guided tours. Practice runs in a frame of its own over the app. `boundary.ts` answers its requests from memory, keeps its settings in memory and keeps Claude out. To add a tour, add its steps to `tours.ts`; `tests/tours.test.mjs` then walks it when you add its name to `TOURS`.
 - `installer/`: the installers, and the icon. `Install.cmd` and `Uninstall.cmd` start the one for Windows.
 - `docs/`: the pictures on this page. `node docs/make-screenshots.mjs` takes them again.
 - `npm test` builds the app and tests it in a real browser, and tests the installer, all in temporary folders. It takes a few minutes.

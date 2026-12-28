@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import { Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, SelectionMode, useReactFlow, useViewportStore } from '@xyflow/react'
 import { AreaIcon, Shape, areas, categories, kindOf, kinds } from './kinds'
 import { abs, boardText, boxAt, colors, inOrder, isBox, lasso, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
@@ -14,7 +14,10 @@ import { following } from './carry'
 import { CLIP, clipOf, paste, readClip } from './clip'
 import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
+import { Menu, Picking, cancelPick, link, removeSeen, targetAt, useMenu } from './menu'
 import { LibraryPicker } from './librarypicker'
+import { Tours, showTours } from './practice/list'
+import { practising } from './practice/boundary'
 
 const nodeTypes = { part: Part, area: Box, project: Box, steps: Steps }, edgeTypes = { link: Link }
 const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'That did not work.')
@@ -22,7 +25,7 @@ const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'Th
 const freeName = (n: string) => { const { files } = useDisk.getState(); let out = n; for (let i = 2; files.some((f) => f.name.toLowerCase() === out.toLowerCase()); i++) out = `${n} ${i}`; return out }
 const fileName = (n: string) => n.replace(/[^\p{L}\p{N} ._()&+-]/gu, ' ').replace(/^[^\p{L}\p{N}]+|[. ]+$/gu, '').slice(0, 70)
 /** A window of its own, or a tab when the app runs in a normal browser. */
-const openApart = async (names: string[]) => { if (matchMedia('(display-mode: browser)').matches) tab(names); else await api('POST', 'open-window', { boards: names }) }
+const openApart = async (names: string[]) => { if (practising) throw new Error('This would open in a window of its own. In practice, find it in the menu with the board’s name.'); if (matchMedia('(display-mode: browser)').matches) tab(names); else await api('POST', 'open-window', { boards: names }) }
 /** Copies a project to a board of its own. The project here stays. */
 async function ownBoard(n: BNode) {
   const { nodes, edges, say } = useBoard.getState(), D = useDisk.getState(), clip = readClip(clipOf({ nodes, edges }, [n.id])!.text)!
@@ -53,7 +56,7 @@ function Library({ pick }: { pick(): void }) {
   )
   const shown = areas.filter(hit)
   return (
-    <aside className="library" aria-label="Components">
+    <aside className="library" data-tour="components" aria-label="Components">
       <button className="solid" data-do="libraries" title="Ready-made architectures: LangChain, LangGraph, LlamaIndex and more" onClick={pick}>Start from a library</button>
       <input id="find-kind" type="search" placeholder="Find a component" aria-label="Find a component" value={find} onChange={(e) => setFind(e.target.value)} />
       <div className="shelf">
@@ -113,7 +116,7 @@ function Details() {
             {n.type === 'area' ? areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : categories.map((c) => <optgroup key={c.id} label={c.name}>{kinds.filter((k) => k.cat === c.id).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</optgroup>)}
           </select></>}
         {n.type === 'project' && <fieldset><legend>Color</legend><div className="swatches">{colors.map((c) => <button key={c} aria-label={`Color ${c}`} aria-pressed={n.data.color === c} style={{ background: c }} onClick={() => S.patch(n.id, { color: c })} />)}</div></fieldset>}
-        {n.type === 'part' && <fieldset><legend>What happens to it</legend><div className="chips">{statuses.map((s) => <button key={s.id} className={`s-${s.id}`} aria-pressed={n.data.status === s.id} onClick={() => S.patch(n.id, { status: n.data.status === s.id ? undefined : (s.id as Status) })}>{s.name}</button>)}</div></fieldset>}
+        {n.type === 'part' && <fieldset><legend>What happens to it</legend><div className="chips">{statuses.map((s) => <button key={s.id} data-status={s.id} className={`s-${s.id}`} aria-pressed={n.data.status === s.id} onClick={() => S.patch(n.id, { status: n.data.status === s.id ? undefined : (s.id as Status) })}>{s.name}</button>)}</div></fieldset>}
         {n.type === 'part' && <fieldset><legend>Importance</legend><div className="chips level">{levels.map((l) => <button key={l.id} data-level={l.id} aria-pressed={levelOf(n.data) === l.id} onClick={() => S.patch(n.id, { level: l.id })}>{l.name}</button>)}</div></fieldset>}
         {n.type === 'part' && <><label htmlFor="d-pattern">Design pattern</label>
           <select id="d-pattern" value={n.data.pattern ?? ''} onChange={(e) => S.patch(n.id, { pattern: e.target.value || undefined })}>
@@ -130,7 +133,7 @@ function Details() {
       {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
       {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
       <div className="send"><span>A new project</span><button onClick={() => { const to = S.addProject(); give(to, false) }}>Move</button><button onClick={() => { const to = S.addProject(); give(to, true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(o.id, false)}>Move</button><button onClick={() => give(o.id, true)}>Copy</button></div>)}</>}
-      <div className="row">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" onClick={() => S.remove(ids, [])}>Remove</button></div>
+      <div className="row">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" data-do="remove" onClick={() => removeSeen(ids, [])}>Remove</button></div>
     </aside>
   )
 }
@@ -141,14 +144,14 @@ function Versions({ close }: { close(): void }) {
   const { versions, looking } = useDisk(), [label, setLabel] = useState(''), D = useDisk.getState()
   const shut = () => { if (looking) void D.look().catch(oops); close() }
   const row = (v: Version) => (
-    <li key={v.id}><button aria-pressed={looking?.id === v.id} onClick={() => void D.look(v).then(fit).catch(oops)}><b>{v.label}</b><small>{when(v.time)} · {v.by === 'Claude' ? 'Claude' : 'you'} · {v.parts} components</small></button></li>
+    <li key={v.id}><button data-version={v.label} aria-pressed={looking?.id === v.id} onClick={() => void D.look(v).then(fit).catch(oops)}><b>{v.label}</b><small>{when(v.time)} · {v.by === 'Claude' ? 'Claude' : 'you'} · {v.parts} components</small></button></li>
   )
   return (
     <aside className="details versions" aria-label="Versions">
       <div className="row head"><h2>Versions</h2><button onClick={shut}>Close</button></div>
       <p>Your work saves by itself. An older state is kept every few minutes, and whenever you save a version.</p>
       <form className="row" onSubmit={(e) => { e.preventDefault(); void D.keep(label).then(() => { setLabel(''); useBoard.getState().say('Version saved') }).catch(oops) }}>
-        <input id="version-name" aria-label="Name for this version" placeholder="Name this version" value={label} onChange={(e) => setLabel(e.target.value)} disabled={!!looking} /><button className="solid" disabled={!!looking}>Save version</button>
+        <input id="version-name" aria-label="Name for this version" placeholder="Name this version" value={label} onChange={(e) => setLabel(e.target.value)} disabled={!!looking} /><button className="solid" data-do="keep" disabled={!!looking}>Save version</button>
       </form>
       {versions.length ? <ul className="timeline">{versions.map(row)}</ul> : <p>No older versions yet.</p>}
     </aside>
@@ -170,13 +173,13 @@ function Files({ ask }: { ask(title: string, value: string, go: (v: string) => P
       <summary data-do="files">{D.name ?? 'Boards'}</summary>
       <div className="sheet">
         <h3>Your boards</h3>
-        <ul>{D.files.map((f) => <li key={f.name}><button aria-current={f.name === D.name} onClick={() => run(async () => { await D.open(f.name); await fit() })}><b>{f.name}</b><small>{when(f.modified)}</small></button>
+        <ul>{D.files.map((f) => <li key={f.name}><button data-board={f.name} aria-current={f.name === D.name} onClick={() => run(async () => { await D.open(f.name); await fit() })}><b>{f.name}</b><small>{when(f.modified)}</small></button>
           {f.name !== D.name && <span><button data-do="apart" aria-label={`Open ${f.name} in another window`} title="Open in another window" onClick={() => run(() => openApart([f.name]))}><svg viewBox="0 0 20 20"><path d="M8 4H4v12h12v-4M11 3h6v6M17 3l-8 8" /></svg></button>
             {!shows.includes(f.name) && shows.length < 4 && <button data-do="beside" aria-label={`Show ${f.name} beside this board`} title="Show beside this board" onClick={() => run(async () => { await D.flush(); go([...(framed ? shows : [D.name!]), f.name]) })}><svg viewBox="0 0 20 20"><rect x="2" y="4" width="16" height="12" rx="2" /><path d="M10 4v12" /></svg></button>}</span>}
         </li>)}</ul>
         {framed && <button data-do="alone" onClick={() => run(async () => { await D.flush(); go([D.name!]) })}>Show only this board</button>}
         <hr />
-        <h3>Claude works on this board from</h3>
+        <h3 data-tour="folders">Claude works on this board from</h3>
         {mine.map((f) => <div className="folder" key={f.folder}><code>{f.folder}</code><button aria-label={`Stop Claude in ${f.folder} from using this board`} onClick={() => void unpair(f)}>Remove</button></div>)}
         {!mine.length && <p>No folder yet. Start Claude in a project folder and mention the board. It asks which board belongs there.</p>}
         <hr />
@@ -188,6 +191,7 @@ function Files({ ask }: { ask(title: string, value: string, go: (v: string) => P
         <hr />
         <button onClick={() => run(() => ask('Rename this board', D.name ?? '', (v) => D.rename(v)))}>Rename</button>
         <button className="danger" onClick={() => run(async () => { const n = D.name!; if (confirm(`Move “${n}” and its versions to the .trash folder?`)) { await D.remove(n); await fit() } })}>Delete</button>
+        <button data-do="tours" onClick={() => run(showTours)}>Guided tours</button>
         <button data-do="check-updates" onClick={() => run(() => look(true))}>Check for updates{version && <small> Version {version}</small>}</button>
         <p>Files stay on this computer:<br /><code>{D.folder}</code></p>
         <input ref={pick} hidden type="file" accept=".json" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) run(async () => {
@@ -235,7 +239,7 @@ function Find() {
 // ---- Dragging a part to another project in the Flow view. The part stays where it is, and a note follows the pointer.
 function hold(e: unknown, n: BNode, all: BNode[]) {
   const S = useBoard.getState(), was = S.held, p = e as MouseEvent & TouchEvent, at = p.touches?.[0] ?? p.changedTouches?.[0] ?? p, seen = graph(S)
-  if (!at || n.type !== 'part' || (was && was.lead !== n.id)) return
+  if (!at || n.type !== 'part' || (!S.plain && S.nodes.find((m) => m.id === n.id)?.type !== 'part') || (was && was.lead !== n.id)) return
   const lead = all.filter((m) => m.type === 'part').map((m) => m.id), ids = was?.ids ?? [...(S.follow ? following(seen, lead) : lead)]
   const under = document.elementsFromPoint(at.clientX, at.clientY).map((x) => x.closest('.react-flow__node')).filter((x) => !!x), home = projectOf(S.nodes, n.id)?.id
   const spot = under.map((x) => S.nodes.find((m) => m.id === x!.getAttribute('data-id'))).find((m) => m?.type === 'part' && projectOf(S.nodes, m.id)?.id !== home)
@@ -325,6 +329,8 @@ const mouse = { x: -1, y: -1, down: { x: 0, y: 0 }, was: [] as string[] }
 const nodeAt = (x: number, y: number) => document.elementsFromPoint(x, y).map((m) => m.closest('.react-flow__node')?.getAttribute('data-id')).find(Boolean)
 
 /** Ctrl+C, Ctrl+X and Ctrl+V, through the browser's own events, so no permission is needed. */
+/** What was copied last in this window, for Paste in the right-click menu. */
+let copied = ''
 function onClipboard(e: ClipboardEvent) {
   const B = useBoard.getState()
   if (typingIn(e.target, true) || typingIn(document.activeElement, true) || !e.clipboardData) return
@@ -332,16 +338,20 @@ function onClipboard(e: ClipboardEvent) {
     const text = e.clipboardData.getData(CLIP)
     if (!text || B.readOnly) return
     e.preventDefault()
+    pasteText(text)
+    return
+  }
+  if (!getSelection()?.isCollapsed) return
+  const cut = e.type === 'cut' && !B.readOnly, done = B.clip(B.nodes.filter((n) => n.selected).map((n) => n.id), cut)
+  if (done) { copied = done.text; e.preventDefault(); e.clipboardData.setData(CLIP, done.text); e.clipboardData.setData('text/plain', done.names.join('\n')) }
+}
+function pasteText(text: string) {
+    const B = useBoard.getState()
     if (B.view === 'services') return B.say('Choose Flow or Boxes at the top, then paste.')
     // Where the pointer is. In Flow, a project that was clicked comes first.
     const over = document.elementFromPoint(mouse.x, mouse.y)?.closest('.react-flow') ? stage.flow!.screenToFlowPosition(mouse) : undefined, projects = B.nodes.filter((n) => n.type === 'project')
     const home = () => { try { return JSON.parse(text).home } catch { return undefined } }, to = projects.find((n) => n.selected)?.id ?? (B.view === 'flow' && over ? boxAt(projectsShown(), over)?.id : undefined) ?? projects.find((n) => n.id === home())?.id ?? projects[0]?.id
     if (!B.paste(text, B.view === 'boxes' && over ? { at: over } : { to })) B.say('That could not be pasted.')
-    return
-  }
-  if (!getSelection()?.isCollapsed) return
-  const cut = e.type === 'cut' && !B.readOnly, done = B.clip(B.nodes.filter((n) => n.selected).map((n) => n.id), cut)
-  if (done) { e.preventDefault(); e.clipboardData.setData(CLIP, done.text); e.clipboardData.setData('text/plain', done.names.join('\n')) }
 }
 
 export function App() {
@@ -369,8 +379,8 @@ export function App() {
       else if (cmd && k === 'd') { e.preventDefault(); B.duplicate(ids) }
       else if (cmd && k === 'a') { e.preventDefault(); if (!opened(B)) B.select(graph(B).nodes.filter((n) => n.type === 'part').map((n) => n.id)) }
       else if (B.view === 'boxes' && ids.length && !cmd && !e.altKey && arrows[e.key]) { e.preventDefault(); e.stopPropagation(); const [x, y] = arrows[e.key], far = e.shiftKey ? 40 : 10; B.nudge(ids, x * far, y * far) }
-      else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); B.remove(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
-      else if (e.key === 'Escape') { if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else B.setSpot() }
+      else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSeen(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
+      else if (e.key === 'Escape') { if (cancelPick()) return; if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else B.setSpot() }
     }
     const move = (e: PointerEvent) => { mouse.x = e.clientX; mouse.y = e.clientY }, clips = ['copy', 'cut', 'paste'] as const
     addEventListener('keydown', key, true); addEventListener('keyup', key, true); addEventListener('pointermove', move, true); clips.forEach((c) => document.addEventListener(c, onClipboard))
@@ -389,6 +399,26 @@ export function App() {
     const now = useBoard.getState().nodes, me = now.find((m) => m.id === n.id)!, a = abs(now, me), s = size(me)
     useBoard.getState().setDropOn(boxAt(now, { x: a.x + s.w / 2, y: a.y + (me.type === 'area' ? 20 : s.h / 2) }, withInside(now, all.map((m) => m.id)))?.id)
   }, [])
+  /** Our own menu in place of the browser's. Text fields keep theirs. */
+  const menu = (e: { preventDefault(): void; clientX: number; clientY: number }, what: { node?: string; edge?: string }) => {
+    e.preventDefault()
+    const B = useBoard.getState()
+    if (cancelPick() || opened(B)) return
+    const id = what.node ?? what.edge, there = B.nodes.some((n) => n.id === id && n.selected)
+    if (what.node && !there) B.select([what.node])
+    if (what.edge) B.selectEdge(what.edge)
+    mouse.x = e.clientX; mouse.y = e.clientY
+    useMenu.setState({ at: { x: e.clientX, y: e.clientY, ...what } })
+  }
+  useEffect(() => { const stop = (e: MouseEvent) => { if (!typingIn(e.target, true) && getSelection()?.isCollapsed) e.preventDefault() }; addEventListener('contextmenu', stop); return () => removeEventListener('contextmenu', stop) }, [])
+  // When something comes or goes in Flow, the rest glides to its new place, so the eye can follow.
+  const [gliding, setGliding] = useState(false), counts = useRef<{ n: number; view: string; name?: string }>(undefined), size0 = nodes.length * 10000 + edges.length
+  if (counts.current?.n !== size0 || counts.current.view !== view || counts.current.name !== disk.name) {
+    const was = counts.current; counts.current = { n: size0, view, name: disk.name }
+    if (was && was.view === view && was.name === disk.name && view === 'flow' && !gliding) setGliding(true)
+  }
+  useEffect(() => { if (!gliding) return; const id = setTimeout(() => setGliding(false), 550); return () => clearTimeout(id) }, [gliding, size0])
+  const dot = useViewportStore((s) => Math.round(Math.min(3, Math.max(1, 0.75 / s.transform[2])) * 4) / 4), picking2 = useMenu((s) => !!s.pick)
   const projects = useMemo(() => { const by = new Map(board.nodes.map((n) => [n.id, n])); return inOrder(nodes).map((n) => by.get(n.id)!) }, [board, nodes])
   const zoomTo = (n: BNode) => { if (view === 'services') { document.querySelector(`.services [data-project="${CSS.escape(n.id)}"]`)?.scrollIntoView({ behavior: 'smooth' }); return }
     const s = size(n); void flow.fitBounds({ x: n.position.x, y: n.position.y - 50, width: s.w, height: s.h + 50 }, { duration: 450, padding: 0.04 }) }
@@ -396,7 +426,7 @@ export function App() {
   return (
     <div className="app">
       <header>
-        <button className="icon" aria-label="Show or hide components" aria-pressed={shelf} onClick={() => setShelf(!shelf)}><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2" /><path d="M8 3v14" /></svg></button>
+        <button className="icon" data-tour="shelf" aria-label="Show or hide components" aria-pressed={shelf} onClick={() => setShelf(!shelf)}><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2" /><path d="M8 3v14" /></svg></button>
         <Files ask={(title, value, go) => setAsk({ title, value, go })} />
         <span className={`saved ${disk.state}`} title={disk.problem}>{disk.looking ? 'Old version' : disk.state === 'saved' ? 'Saved' : disk.state === 'saving' ? 'Saving' : 'Not saved'}</span>
         <UpdateButton />
@@ -406,7 +436,7 @@ export function App() {
           <button data-do="add-project" disabled={readOnly} onClick={() => { S.addProject(); void fit() }}>+ Project</button>
         </nav>
         <Find />
-        <fieldset className="mode"><legend>View</legend>
+        <fieldset className="mode" data-tour="views"><legend>View</legend>
           <button data-view="flow" aria-pressed={view === 'flow'} title="What comes before what, from left to right" onClick={() => { S.setView('flow'); void fit() }}>Flow</button>
           <button data-view="services" aria-pressed={view === 'services'} title="Everything that does work: what starts it, what it does and what it touches" onClick={() => S.setView('services')}>Services</button>
           <button data-view="boxes" aria-pressed={view === 'boxes'} title="Where each part runs. Drag parts to arrange them." onClick={() => { S.setView('boxes'); void fit() }}>Boxes</button>
@@ -414,11 +444,12 @@ export function App() {
         <button className="icon" data-do="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length || readOnly} onClick={S.undo}><svg viewBox="0 0 20 20"><path d="M7 4L3 8l4 4M3 8h9a5 5 0 0 1 0 9H8" /></svg></button>
         <button className="icon" data-do="redo" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length || readOnly} onClick={S.redo}><svg viewBox="0 0 20 20"><path d="M13 4l4 4-4 4M17 8H8a5 5 0 0 0 0 9h4" /></svg></button>
         <button data-do="versions" aria-pressed={history} onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(!history); void disk.loadVersions().catch(oops) }}>Versions</button>
+        <button className="icon" data-do="tours" aria-label="Guided tours" title="Guided tours: learn by doing, on a practice board" onClick={showTours}><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" /><path d="M7.600 7.700a2.400 2.400 0 1 1 3.400 2.200c-.7.35-1 .8-1 1.600M10 14.200v.1" /></svg></button>
       </header>
       {view !== 'services' && <Toolbar />}
       <div className="body">
         {shelf && !readOnly && view !== 'services' && <Library pick={() => setPicking(true)} />}
-        <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${across && view === 'flow' ? 'across' : ''} ${far ? 'far' : ''}`} onPointerDownCapture={(e) => { getSelection()?.removeAllRanges(); mouse.down = { x: e.clientX, y: e.clientY }; mouse.was = useBoard.getState().nodes.filter((n) => n.selected).map((n) => n.id) }} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
+        <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${across && view === 'flow' ? 'across' : ''} ${gliding ? 'gliding' : ''} ${picking2 ? 'choosing' : ''} ${far ? 'far' : ''}`} style={{ '--dot': dot } as CSSProperties} onPointerDownCapture={(e) => { getSelection()?.removeAllRanges(); mouse.down = { x: e.clientX, y: e.clientY }; mouse.was = useBoard.getState().nodes.filter((n) => n.selected).map((n) => n.id) }} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
           onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); place(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
           <ReactFlow<BNode, BEdge> nodes={board.nodes} edges={board.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
             onPaneClick={() => S.setOpen()} multiSelectionKeyCode={['Shift', 'Control', 'Meta']}
@@ -437,13 +468,14 @@ export function App() {
               if (n.data.stages?.length) S.setOpen(n.id)
               else if (!n.data.near) S.setOpen()
             }}
-            onConnect={(c) => S.connect(c.source, c.target)}
+            onConnect={(c) => link(c.source, c.target)}
+            onNodeContextMenu={(e, n) => menu(e, { node: n.id })} onEdgeContextMenu={(e, x) => menu(e, { edge: x.id })} onPaneContextMenu={(e) => menu(e, {})} onSelectionContextMenu={(e, all) => menu(e, { node: all[0]?.id })}
             onConnectEnd={(e, c) => {
               // Dropping anywhere on a component counts, not only on its small dots.
               if (c.isValid || !c.fromNode) return
               const p = 'changedTouches' in e ? e.changedTouches[0] : e
-              const to = document.elementsFromPoint(p.clientX, p.clientY).map((x) => x.closest('.react-flow__node-part')?.getAttribute('data-id')).find(Boolean)
-              if (to) S.connect(c.fromNode.id, to)
+              const to = targetAt(p.clientX, p.clientY)
+              if (to) link(c.fromNode.id, to)
             }} connectionMode={ConnectionMode.Loose} connectionRadius={36}
             onNodeDragStart={(e, n, all) => { if (view === 'boxes') S.remember(); else if (n.type === 'project') carryProject(e, n); else hold(e, n, all) }} onNodeDrag={(e, n, all) => (view === 'boxes' ? over(e, n, all) : n.type === 'project' ? carryProject(e, n) : hold(e, n, all))}
             onNodeDragStop={(_, n, all) => { if (view === 'boxes') S.drop(all.map((n) => n.id), (mode === 'copy') !== alt.current); else if (n.type === 'project') letGoProject(); else letGo(alt.current) }} nodeDragThreshold={5}
@@ -455,7 +487,7 @@ export function App() {
           </ReactFlow>
           {view === 'services' && <Services />}
           {!nodes.length && disk.name && <div className="blank"><h1>This board is empty</h1><p>Add a project, then drag components into it.</p><button className="solid" onClick={() => { S.addProject(); void fit() }}>Add a project</button><button onClick={() => setPicking(true)}>Start from a library</button></div>}
-          {disk.looking && <div className="old" role="status"><span>You are looking at <b>{disk.looking.label}</b>, {when(disk.looking.time)}</span><button onClick={() => void disk.look().then(fit).catch(oops)}>Back to now</button><button className="solid" onClick={() => void disk.restore(disk.looking!.id).then((l) => S.say(`Went back to ${l}. The newer state is kept in the list.`)).catch(oops)}>Go back to this version</button></div>}
+          {disk.looking && <div className="old" role="status"><span>You are looking at <b>{disk.looking.label}</b>, {when(disk.looking.time)}</span><button onClick={() => void disk.look().then(fit).catch(oops)}>Back to now</button><button className="solid" data-do="go-back" onClick={() => void disk.restore(disk.looking!.id).then((l) => S.say(`Went back to ${l}. The newer state is kept in the list.`)).catch(oops)}>Go back to this version</button></div>}
           {disk.state === 'failed' && <div className="old warn" role="alert">{disk.problem}</div>}
           <Toast />
         </main>
@@ -467,9 +499,12 @@ export function App() {
         if (useBoard.getState().view === 'services') S.setView('flow')
         setTimeout(() => { const n = shown().nodes.find((m) => m.type === 'project' && m.selected); if (n) zoomTo(n) }, 150)
       }} />}
+      <Tours />
       <UpdateNotice />
       <UpdateDialog />
       <Held />
+      <Picking />
+      <Menu zoomTo={zoomTo} fit={() => void fit()} ownBoard={(n) => void ownBoard(n).catch(oops)} paste={copied ? () => pasteText(copied) : undefined} />
       <ClaudeCursor />
     </div>
   )

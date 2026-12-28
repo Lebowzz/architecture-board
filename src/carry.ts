@@ -26,7 +26,10 @@ export function following(b: Board, ids: string[]): Set<string> {
 }
 
 /** Steps point at the parts they use, so a copy has to point at the copies. */
-export const remap = (n: BNode, to: Map<string, string>): BNode => (n.data.stages ? { ...n, data: { ...n.data, stages: n.data.stages.map((g) => ({ ...g, steps: g.steps.map((s) => (s.uses ? { ...s, uses: s.uses.map((u) => ({ ...u, id: to.get(u.id) ?? u.id })) } : s)) })) } } : n)
+export const remap = (m: BNode, to: Map<string, string>): BNode => {
+  const n = m.data.after ? { ...m, data: { ...m.data, after: m.data.after.map((a) => ({ ...a, id: to.get(a.id) ?? a.id })) } } : m
+  return n.data.stages ? { ...n, data: { ...n.data, stages: n.data.stages.map((g) => ({ ...g, steps: g.steps.map((s) => (s.uses ? { ...s, uses: s.uses.map((u) => ({ ...u, id: to.get(u.id) ?? u.id })) } : s)) })) } } : n
+}
 
 export function carry(board: Board, o: Carry): Carried {
   const goal = board.nodes.find((n) => n.id === o.to)!, project = projectOf(board.nodes, goal.id)!, seen = o.plain ? structure(board) : board
