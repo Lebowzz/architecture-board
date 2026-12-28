@@ -7,7 +7,7 @@ import { Box, Link, Part, Steps } from './canvas'
 import { ClaudeCursor, fit, listen, stage } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
-import { UpdateButton, UpdateDialog, look, useUpdates } from './updates'
+import { UpdateButton, UpdateDialog, UpdateNotice, look, useUpdates } from './updates'
 import { graph, levelOf, opened, shown } from './flow'
 import { following } from './carry'
 import { PatternIcon, patternOf, patterns } from './patterns'
@@ -370,6 +370,7 @@ export function App() {
         {history ? <Versions close={() => setHistory(false)} /> : !readOnly && <Details />}
       </div>
       {ask && <Ask q={ask} done={() => setAsk(undefined)} />}
+      <UpdateNotice />
       <UpdateDialog />
       <Held />
       <ClaudeCursor />

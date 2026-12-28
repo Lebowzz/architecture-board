@@ -19,7 +19,7 @@ On Windows you can double-click `Architecture board.cmd` instead of the last two
 
 ## Updates
 
-The app looks on GitHub for a newer version when a window opens, and every 6 hours after that. When there is one, **Update ready** appears at the top. Click it to see what changed and to install it. You can also look yourself: open the menu with your board's name and choose **Check for updates**.
+The app looks on GitHub for a newer version when a window opens, every hour after that, and when you come back to it. When there is one, a message tells you, and **Update ready** stays at the top. Click either to see what changed and to install it. If you choose **Later**, it reminds you the next day. You can also look yourself: open the menu with your board's name and choose **Check for updates**.
 
 - Only what is on the `main` branch counts.
 - Your boards are not touched. If an update fails, the version you had comes back.

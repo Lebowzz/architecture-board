@@ -149,7 +149,7 @@ const tests = {
   'flow: copy and move to another project, with what follows': () => world(async ({ page, disk }) => {
     const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), inNext = (f) => f.board.nodes.filter((n) => n.type === 'part' && projectOf(f, n) === 'Shop next'), names = (l) => l.map((n) => n.data.label).sort()
     const all = async () => { await page.getByRole('button', { name: 'All', exact: true }).click(); await page.waitForTimeout(700) }
-    let f = await disk(); const before = f.board, was = names(inNext(f)), place = (b) => b.nodes.filter((n) => n.id.startsWith('s')).map((n) => [n.id, n.position, n.parentId])
+    let f = await disk(); const before = f.board, was = names(inNext(f)), first = new Set(before.nodes.filter((n) => n.id.startsWith('s')).map((n) => n.id)), place = (b) => b.nodes.filter((n) => first.has(n.id)).map((n) => [n.id, n.position, n.parentId])
     // Copying is the default, and dropping on a component connects it there.
     await drag(page, await middle(at('s8')), await middle(at('n5'))); await page.locator('.toast', { hasText: 'Copied Order emails to Shop next, after Order service' }).waitFor(); await saved(page)
     f = await disk(); assert.deepEqual(names(inNext(f)), [...was, 'Order emails'].sort()); assert.deepEqual(place(f.board), place(before), 'the first project is as it was')

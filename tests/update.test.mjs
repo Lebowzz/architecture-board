@@ -39,6 +39,13 @@ try {
 
   await release('Say hello', 'src/App.tsx', (t) => t.replace('+ Project</button>', '+ Hello project</button>'))
   await release('Version 9.9.9', 'package.json', (t) => t.replace(/"version": "[^"]+"/, '"version": "9.9.9"'))
+  // The person is told, can put it off, and is told again a day later or on coming back.
+  const notice = page.locator('.notice'); assert.equal(await notice.count(), 0); await api('update/now')
+  await page.reload(); await notice.filter({ hasText: 'Version 9.9.9 is ready' }).waitFor(); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS })
+  await page.locator('[data-do="update-later"]').click(); await notice.waitFor({ state: 'detached' }); await page.reload(); await page.locator('[data-do="update"]').waitFor(); assert.equal(await notice.count(), 0, 'put off')
+  await page.clock.install(); await page.reload(); await page.locator('[data-do="update"]').waitFor(); await page.clock.setSystemTime(Date.now() + 25 * 3600_000); await page.evaluate(() => dispatchEvent(new Event('focus'))); await notice.waitFor()
+  await page.clock.resume(); await page.locator('[data-do="update-later"]').click()
+  step('tells the person, and reminds them the next day')
   await page.locator('.react-flow__node-part').first().click(); await page.locator('#d-name').fill('Typed just before')
   await look(); await page.locator('.updating', { hasText: 'Say hello' }).waitFor(); await page.getByRole('button', { name: 'Update now' }).click()
   for (const p of [page, other]) await p.getByRole('button', { name: '+ Hello project' }).waitFor({ timeout: 60_000 })
