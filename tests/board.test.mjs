@@ -127,13 +127,13 @@ const tests = {
     await page.locator('[data-do="files"]').click(); await page.getByRole('button', { name: 'New board' }).click()
     await page.locator('#ask').fill('../bad'); await page.getByRole('button', { name: 'OK' }).click(); await page.locator('.bad').waitFor()
     await page.locator('#ask').fill('Mine'); await page.getByRole('button', { name: 'OK' }).click()
-    await page.waitForFunction(() => document.title.startsWith('Mine') && document.querySelectorAll('.react-flow__node-project').length === 1); await saved(page)
+    await page.waitForFunction(() => document.title === 'Architecture board' && document.querySelector('[data-do="files"]').textContent === 'Mine' && document.querySelectorAll('.react-flow__node-project').length === 1); await saved(page)
     assert.equal((await disk('Mine')).board.nodes.length, 1); assert.ok((await disk()).board.nodes.length > 10, 'the other board is untouched')
     const two = await page.context().newPage(); await two.goto(`${url}/?file=Mine`); await two.locator('.react-flow__node-project').waitFor(); await two.waitForTimeout(500)
     await two.getByRole('button', { name: '+ Project' }).click(); await saved(two)
     await page.waitForFunction(() => document.querySelectorAll('.react-flow__node-project').length === 2, null, { timeout: 5000 }); await two.close()
     page.once('dialog', (d) => d.accept()); await page.locator('[data-do="files"]').click(); await page.getByRole('button', { name: 'Delete' }).click()
-    await page.waitForFunction(() => document.title.startsWith('Example')); assert.equal((await readdir(path.join(home, '.trash'))).length, 1)
+    await page.waitForFunction(() => document.querySelector('[data-do="files"]').textContent === 'Example'); assert.equal((await readdir(path.join(home, '.trash'))).length, 1)
   }),
   'other websites and wrong tokens are kept out': () => world(async ({ url, home }) => {
     const code = async (p, o) => (await fetch(url + p, o)).status

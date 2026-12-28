@@ -57,14 +57,13 @@ export const useDisk = create<Disk>((set, get) => ({
     show(parseBoard(JSON.stringify(file.board)))
     set({ name: file.name, rev: file.rev, looking: undefined, state: 'saved', problem: undefined })
     last.set(file.name)
-    document.title = `${file.name} – Architecture board`
     await get().loadVersions()
   },
   make: async (name, board) => { await get().flush(); const file = await api('POST', 'files', { name, board: plain(board) }); await get().refresh(); await get().open(file.name) },
   rename: async (to) => {
     await get().flush()
     const r = await api('PATCH', f(get().name!), { name: to })
-    set({ name: r.name }); last.set(r.name); document.title = `${r.name} – Architecture board`
+    set({ name: r.name }); last.set(r.name)
     await get().refresh()
   },
   remove: async (name) => {
