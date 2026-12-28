@@ -33,10 +33,11 @@ The app looks on GitHub for a newer version when a window opens, every hour afte
 | Add a component | Drag it from the left, or click it |
 | See what comes before what | Choose Flow at the top. Each project reads from left to right, worked out from the connections |
 | Get an overview of every service: tools, APIs, workflows, jobs and code | Choose Services at the top. Each row says what starts it, what it does, what it works with and what it gives back. Click one to see its steps |
-| See where things run, and arrange them | Choose Boxes at the top |
+| See where things run, and arrange them | Choose Boxes at the top. In any view, click a component to see what it **runs in**, or a resource to see what is **inside it** |
 | Copy it to another project | Drag it onto that project. Drop it on a component there to connect it after that one. Hold Alt, or choose Move at the top, to take the original out instead |
 | Take everything that follows it too | In Flow, choose **With what follows** at the top, then drag. What the other project already has, under the same name and type, is used again. When you move, anything others still use is copied, so nothing breaks |
 | See only the structure | In Flow, choose **Structure only**. Tools, code and details are left out. What runs inside a host or cloud is shown as that one resource |
+| Start from a popular library | Choose **Start from a library** on the left. LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK and Claude Agent SDK are ready, with what runs in which resource and what is inside |
 | Start a new architecture from an old one | Click the project's name, then choose **Structure only** or **Everything** under Start a new project from this one |
 | Connect two components | Point at one, then drag from a blue dot to the other |
 | See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright |

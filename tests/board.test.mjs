@@ -40,6 +40,9 @@ const saved = async (page) => { await page.waitForTimeout(250); await page.locat
 /** A board as text, whether or not it has been saved again since. */
 const tidy = (v) => (Array.isArray(v) ? v.map(tidy) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== '' && x !== false && !(Array.isArray(x) && !x.length)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, tidy(x)])) : v)
 const same = (b) => JSON.stringify(tidy({ nodes: b.nodes, edges: b.edges.map((e) => [e.source, e.target, e.data ?? {}]) }))
+/** All pages here share one clipboard, so tests that use it take turns. */
+let turn = Promise.resolve()
+const inTurn = (run) => { const mine = turn.then(run); turn = mine.catch(() => {}); return mine }
 const areaSpot = async (page, name) => { const b = await page.locator('.react-flow__node-area', { hasText: name }).first().boundingBox(); return b }
 
 const tests = {
@@ -188,7 +191,7 @@ const tests = {
     f = await disk(); const old = mine('Shop next'), copy = mine('New Shop next'); assert.equal(copy.length, old.length)
     const tool = copy.find((n) => n.data.label === 'Tool server'); assert.ok(tool.data.stages.flatMap((g) => g.steps).flatMap((s) => s.uses ?? []).every((u) => copy.some((n) => n.id === u.id)), 'the steps use the copies')
   }, 'flow'),
-  'keys in Flow: select several, copy, cut, paste, undo': () => world(async ({ page, disk }) => {
+  'keys in Flow: select several, copy, cut, paste, undo': () => inTurn(() => world(async ({ page, disk }) => {
     const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), on = async () => (await page.locator('.react-flow__node.selected').evaluateAll((l) => l.map((n) => n.getAttribute('data-id')))).sort()
     const mine = (f, name) => f.board.nodes.filter((n) => n.type === 'part' && projectOf(f, n) === name).map((n) => n.data.label).sort(), toast = (t) => page.locator('.toast', { hasText: t }).waitFor(), text = async (f) => same(f.board)
     let f = await disk(); const first = await text(f), next = mine(f, 'Shop next'), today = mine(f, 'Shop today')
@@ -216,8 +219,8 @@ const tests = {
     // Into another board.
     await page.locator('[data-do="files"]').click(); await page.getByRole('button', { name: 'New from the example' }).click(); await page.waitForFunction(() => document.querySelector('[data-do="files"]').textContent !== 'Example'); const second = await page.locator('[data-do="files"]').textContent(); await page.waitForTimeout(600)
     await page.mouse.move(5, 5); await page.keyboard.press('Control+v'); await toast('Pasted Shop next copy'); await saved(page); assert.deepEqual(mine(await disk(second), 'Shop next copy'), next)
-  }, 'flow'),
-  'keys: structure only, Services and Boxes': () => world(async ({ page, disk }) => {
+  }, 'flow')),
+  'keys: structure only, Services and Boxes': () => inTurn(() => world(async ({ page, disk }) => {
     const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), text = async () => same((await disk()).board), count = () => page.locator('.react-flow__node.selected').count(), mine = (f, name) => f.board.nodes.filter((n) => n.type === 'part' && projectOf(f, n) === name)
     const first = await text(), next = mine(await disk(), 'Shop next').length
     // Selecting all takes only what is shown. In Services there is nothing to select or remove.
@@ -237,7 +240,25 @@ const tests = {
     // Pasting lands at the pointer.
     await at('s8').click(); await page.keyboard.press('Control+c'); const box = await page.locator('.react-flow__node-project').nth(1).boundingBox(), to = { x: box.x + box.width / 2, y: box.y + box.height * 0.86 }; await page.mouse.move(to.x, to.y); await page.keyboard.press('Control+v'); await page.waitForTimeout(300)
     const got = await middle(page.locator('.react-flow__node.selected')); assert.ok(Math.hypot(got.x - to.x, got.y - to.y) < 36, 'at the pointer, or just beside a component that is exactly there'); await page.keyboard.press('Control+v'); await saved(page); f = await disk(); assert.equal(find(f, 'Order emails').filter((n) => projectOf(f, n) === 'Shop next').length, 2)
-  }),
+  })),
+  'libraries: every one is complete, and can be added': () => world(async ({ page, disk }) => {
+    const open = () => page.locator('[data-do="libraries"]').click(); await open(); const ids = await page.locator('[data-library]').evaluateAll((l) => l.map((b) => b.dataset.library)); assert.ok(ids.length >= 6); await page.getByRole('button', { name: 'Cancel' }).click()
+    // A component with a type that does not exist would quietly get another one.
+    const known = new Set(await page.locator('.library [data-kind]').evaluateAll((l) => l.map((b) => b.dataset.kind))), source = await readFile(path.join(root, 'src/libraries.ts'), 'utf8')
+    const kinds = source.split('\n').filter((l) => /rows:|^ {10,}\[\[/.test(l)).flatMap((l) => [...l.matchAll(/\['[a-z]+', '([a-z]+)', '/g)].map((m) => m[1])); assert.ok(kinds.length > 80); for (const k of kinds) assert.ok(known.has(k), `${k} is a type`)
+    for (const id of ids) { await open(); await page.locator(`[data-library="${id}"]`).click(); const name = await page.locator(`[data-library="${id}"] b`).textContent(); await page.locator('.runs', { hasText: 'Outside services' }).waitFor(); await page.locator('[data-do="add-library"]').click(); await page.locator('.toast', { hasText: `Added ${name}` }).waitFor() }
+    await saved(page); const f = await disk(), by = new Map(f.board.nodes.map((n) => [n.id, n]))
+    for (const p of f.board.nodes.filter((n) => n.type === 'project' && !n.data.label.startsWith('Shop'))) {
+      const parts = f.board.nodes.filter((n) => n.type === 'part' && projectOf(f, n) === p.data.label), mine = new Set(parts.map((n) => n.id)); assert.ok(parts.length > 9, p.data.label)
+      for (const n of parts) { assert.ok(f.board.edges.some((e) => e.source === n.id || e.target === n.id), `${p.data.label}: ${n.data.label} is connected`); assert.equal(by.get(n.parentId).type, 'area'); assert.ok(!n.data.from) }
+      const steps = parts.flatMap((n) => n.data.stages ?? []).flatMap((g) => g.steps); assert.ok(steps.length > 5); for (const u of steps.flatMap((s) => s.uses ?? [])) assert.ok(mine.has(u.id), `${p.data.label}: step uses ${u.id}`)
+    }
+    await open(); await page.locator('[data-library="langgraph"]').click(); await page.locator('[data-do="add-library"]').click(); await saved(page); assert.equal((await disk()).board.nodes.filter((n) => n.data.label === 'LangGraph copy').length, 1); await page.keyboard.press('Control+z')
+    // Only the resources: the queue worker is one container.
+    await page.locator('[data-take="structure"]').click(); await part(page, 'Queue worker').click()
+    assert.deepEqual((await page.locator('.inside-it b').allTextContents()).sort(), ['Nodes', 'Prompts', 'Queue loop', 'State', 'Tools', 'Your graph']); await page.locator('.inside-it button', { hasText: 'Your graph' }).click()
+    await page.locator('[data-do="runs-in"]', { hasText: 'Queue worker' }).waitFor(); assert.equal(await page.locator('[data-take="everything"]').getAttribute('aria-pressed'), 'true', 'shows what was hidden')
+  }, 'flow'),
   'services: overview, filter, open steps and come back': () => world(async ({ page, disk }) => {
     const before = JSON.stringify((await disk()).board)
     await page.locator('[data-view="services"]').click(); const row = page.locator('[data-service]').filter({ has: page.locator('th button', { hasText: 'Tool server' }) })
@@ -259,6 +280,7 @@ const tests = {
       assert.ok(await page.locator('.cursor .tag').isVisible(), 'the cursor shows')
       if (existsSync(path.join(root, 'tests/shots'))) await page.screenshot({ path: path.join(root, 'tests/shots/claude.png') })
       const extra = await call('new_project_from', { id: next.id, name: 'Plan', structure_only: true }); assert.ok((await call('get_board', { project: extra.id })).components.length > 5); await call('undo'); await call('set_view', { view: 'flow', structure_only: true }); await part(page, 'One big application').waitFor(); await call('set_view', { view: 'boxes' })
+      assert.ok((await call('list_kinds')).libraries.some((l) => l.library === 'langgraph')); await assert.rejects(call('add_library', { library: 'nope' }), /must be one of/); const lib = await call('add_library', { library: 'langgraph', name: 'My graph' }); assert.ok((await call('get_board', { project: lib.id })).components.some((c) => c.name === 'Queue loop')); await call('undo')
       await assert.rejects(call('move', { ids: [db.id], to: next.id, after: db.id }), /after must be/)
       const moved = await call('move', { ids: [db.id], to: next.id, copy: true }); await call('connect', { from: id, to: moved.ids[0], label: 'reads' })
       await saved(page); let f = await disk(); assert.equal(find(f, 'Order cache')[0].data.status, 'new'); assert.equal(find(f, 'Order cache')[0].data.pattern, 'cache'); assert.equal(find(f, 'Order cache')[0].data.level, 'main'); assert.equal(find(f, 'Shop database').length, 2); assert.ok(f.board.edges.some((e) => e.data.label === 'reads'))

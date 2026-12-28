@@ -7,6 +7,7 @@ import type { Guide, Route } from './flow'
 import { structure } from './structure'
 import { carry, remap, type Carry } from './carry'
 import { clipOf, paste, readClip } from './clip'
+import { libraries, libraryBoard } from './libraries'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -229,6 +230,8 @@ type State = Board & {
   add(kind: string, at: XYPosition, isArea: boolean): string
   addInto(boxId: string | undefined, kind: string, isArea: boolean): string
   addProject(name?: string, color?: string): string
+  /** Adds the ready-made architecture of a library as a new project */
+  addLibrary(id: string, name?: string): string
   drop(ids: string[], copy: boolean): void
   send(ids: string[], boxId: string, copy: boolean): string[]
   patch(id: string, data: Partial<Data>): void
@@ -331,6 +334,13 @@ export const useBoard = create<State>((set, get) => {
       const n = make('project', { kind: 'project', label: name, color: color ?? colors.find((c) => !used.has(c)) ?? colors[0] }, { x, y: 0 })
       set({ nodes: only([...nodes, n], new Set([n.id])) })
       return n.id
+    },
+    addLibrary: (id, name) => {
+      const l = libraries.find((x) => x.id === id)!, done = paste(now(), { ...parseBoard(JSON.stringify(libraryBoard(l, name))), tops: [l.id] }, {})
+      remember()
+      set({ nodes: done.nodes, edges: done.edges, open: undefined, step: undefined, spot: undefined })
+      get().say(`Added ${done.nodes.find((n) => n.id === done.ids[0])!.data.label}`, true)
+      return done.ids[0]
     },
     drop: (ids, copy) => {
       // `remember` ran when the drag began, so the last past board holds where everything started.

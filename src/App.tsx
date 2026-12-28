@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, SelectionMode, useReactFlow, useViewportStore } from '@xyflow/react'
-import { AreaIcon, Shape, areas, categories, kinds } from './kinds'
+import { AreaIcon, Shape, areas, categories, kindOf, kinds } from './kinds'
 import { abs, boardText, boxAt, colors, isBox, lasso, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
 import { useDisk, type Version } from './disk'
 import { Box, Link, Part, Steps } from './canvas'
@@ -13,6 +13,7 @@ import { following } from './carry'
 import { CLIP } from './clip'
 import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
+import { LibraryPicker } from './librarypicker'
 
 const nodeTypes = { part: Part, area: Box, project: Box, steps: Steps }, edgeTypes = { link: Link }
 const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'That did not work.')
@@ -26,7 +27,7 @@ function place(kind: string, at: { x: number; y: number }, area: boolean) {
 }
 
 // ---- Left: everything you can add
-function Library() {
+function Library({ pick }: { pick(): void }) {
   const [find, setFind] = useState(''), flow = useReactFlow<BNode, BEdge>()
   const q = find.trim().toLowerCase(), hit = (k: { name: string; hint: string }) => !q || `${k.name} ${k.hint}`.toLowerCase().includes(q)
   const start = (e: DragEvent, kind: string, area: boolean) => { e.dataTransfer.setData('application/x-board', JSON.stringify({ kind, area })); e.dataTransfer.effectAllowed = 'copy' }
@@ -40,6 +41,7 @@ function Library() {
   const shown = areas.filter(hit)
   return (
     <aside className="library" aria-label="Components">
+      <button className="solid" data-do="libraries" title="Ready-made architectures: LangChain, LangGraph, LlamaIndex and more" onClick={pick}>Start from a library</button>
       <input id="find-kind" type="search" placeholder="Find a component" aria-label="Find a component" value={find} onChange={(e) => setFind(e.target.value)} />
       <div className="shelf">
         {shown.length > 0 && <section><h2>Areas to group things</h2><div className="grid">{shown.map((a) => item(a.id, a.name, a.hint, true, <AreaIcon id={a.id} />))}</div></section>}
@@ -81,6 +83,7 @@ function Details() {
   const seen = graph(useBoard.getState()), whole = picked.every((p) => seen.nodes.some((m) => m.id === p.id && m.type === 'part')), later = whole ? following(seen, picked.map((p) => p.id)).size - picked.length : 0
   const give = (to: string, copy: boolean) => { if (whole) S.carry({ ids, to, copy, follow: follow && later > 0, plain: plain ? (tools ? 'tools' : 'only') : undefined }); else S.send(ids, to, copy) }
   const ids = picked.map((p) => p.id), movable = picked.every((p) => p.type !== 'project')
+  const box = n && nodes.find((m) => m.id === n.parentId), inside = n?.type === 'area' ? nodes.filter((m) => m.type === 'part' && withInside(nodes, [n.id]).has(m.id)) : []
   const before = n ? edges.filter((e) => e.target === n.id) : [], after = n ? edges.filter((e) => e.source === n.id) : []
   const steps = (title: string, list: BEdge[], end: 'source' | 'target') => list.length > 0 && <><h3>{title}</h3><ul className="links">{list.map((e) => <li key={e.id}><button onClick={() => S.select([e[end]])}><b>{name(e[end])}</b>{e.data?.label ? `: ${e.data.label}` : ''}</button></li>)}</ul></>
   return (
@@ -102,6 +105,8 @@ function Details() {
             <option value="">None</option>{patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>{n.data.pattern && <p className="hintline">{patternOf(n.data.pattern)!.hint}</p>}</>}
         <label htmlFor="d-notes">Notes</label><textarea id="d-notes" rows={4} value={n.data.notes ?? ''} onChange={(e) => S.patch(n.id, { notes: e.target.value })} />
+        {box?.type === 'area' && <><h3>Runs in</h3><ul className="links"><li><button data-do="runs-in" onClick={() => S.select([box.id])}><b>{box.data.label}</b></button></li></ul></>}
+        {n.type === 'area' && inside.length > 0 && <><h3>Inside it</h3><ul className="links inside-it">{inside.map((m) => <li key={m.id}><button onClick={() => { if (plain && !seen.nodes.some((x) => x.id === m.id)) S.setPlain(false); S.select([m.id]) }}><b>{m.data.label}</b>: {kindOf(m.data.kind).name}</button></li>)}</ul></>}
         {steps('Comes before', before, 'source')}{steps('Comes after', after, 'target')}
       </> : <h2>{picked.length} selected</h2>}
       {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
@@ -294,7 +299,7 @@ function onClipboard(e: ClipboardEvent) {
 export function App() {
   const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), board = useMemo(() => shown({ nodes, edges, view, open, plain }), [nodes, edges, view, open, plain]), isOpen = !!opened({ nodes, edges, view, open })
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
-  const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [shelf, setShelf] = useState(() => innerWidth > 800), [dead, setDead] = useState('')
+  const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(() => innerWidth > 800), [dead, setDead] = useState('')
   const alt = useRef(false), started = useRef(false)
   stage.flow = flow
   useEffect(() => {
@@ -364,7 +369,7 @@ export function App() {
       </header>
       {view !== 'services' && <Toolbar />}
       <div className="body">
-        {shelf && !readOnly && view !== 'services' && <Library />}
+        {shelf && !readOnly && view !== 'services' && <Library pick={() => setPicking(true)} />}
         <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${far ? 'far' : ''}`} onPointerDownCapture={(e) => { getSelection()?.removeAllRanges(); mouse.down = { x: e.clientX, y: e.clientY }; mouse.was = useBoard.getState().nodes.filter((n) => n.selected).map((n) => n.id) }} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
           onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); place(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
           <ReactFlow<BNode, BEdge> nodes={board.nodes} edges={board.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
@@ -401,7 +406,7 @@ export function App() {
             <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'project' ? (n.data as BNode['data']).color ?? '#888' : n.type === 'area' ? '#ffffff66' : '#ffffffcc')} nodeStrokeWidth={0} />
           </ReactFlow>
           {view === 'services' && <Services />}
-          {!nodes.length && disk.name && <div className="blank"><h1>This board is empty</h1><p>Add a project, then drag components into it.</p><button className="solid" onClick={() => { S.addProject(); void fit() }}>Add a project</button></div>}
+          {!nodes.length && disk.name && <div className="blank"><h1>This board is empty</h1><p>Add a project, then drag components into it.</p><button className="solid" onClick={() => { S.addProject(); void fit() }}>Add a project</button><button onClick={() => setPicking(true)}>Start from a library</button></div>}
           {disk.looking && <div className="old" role="status"><span>You are looking at <b>{disk.looking.label}</b>, {when(disk.looking.time)}</span><button onClick={() => void disk.look().then(fit).catch(oops)}>Back to now</button><button className="solid" onClick={() => void disk.restore(disk.looking!.id).then((l) => S.say(`Went back to ${l}. The newer state is kept in the list.`)).catch(oops)}>Go back to this version</button></div>}
           {disk.state === 'failed' && <div className="old warn" role="alert">{disk.problem}</div>}
           <Toast />
@@ -409,6 +414,11 @@ export function App() {
         {history ? <Versions close={() => setHistory(false)} /> : !readOnly && <Details />}
       </div>
       {ask && <Ask q={ask} done={() => setAsk(undefined)} />}
+      {picking && <LibraryPicker done={() => setPicking(false)} added={() => {
+        // From the list, show it where it can be seen as a whole.
+        if (useBoard.getState().view === 'services') S.setView('flow')
+        setTimeout(() => { const n = shown().nodes.find((m) => m.type === 'project' && m.selected); if (n) zoomTo(n) }, 150)
+      }} />}
       <UpdateNotice />
       <UpdateDialog />
       <Held />

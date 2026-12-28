@@ -39,6 +39,7 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 | `add_project` | `name, color?` (`#rrggbb`) | `{ id }` |
 | `update` | `id, name?, detail?, notes?, status?, pattern?, importance?, kind?, color?` | `{ id }` |
 | `move` | `ids[], to` (box id), `copy?, follow?, after?` (component id) | `{ ids[] }` (new ids when copied) |
+| `add_library` | `library` (from `list_kinds`), `name?` | `{ id }` (project) |
 | `new_project_from` | `id` (project), `name?, structure_only?` | `{ id }` |
 | `connect` | `from, to, label?, dashed?` | `{ id }` |
 | `update_connection` | `id, label?, dashed?, flip?` | `{ id }` |
