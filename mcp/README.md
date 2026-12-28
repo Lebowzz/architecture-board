@@ -2,6 +2,8 @@
 
 This MCP server lets Claude work in the open Architecture board window. You see a cursor named "Claude" move and do each action, one at a time. If the app is closed, it opens by itself.
 
+Each folder you start Claude in is paired with its own board or boards, and that session reaches only those. The first time, Claude asks which board belongs to the folder. After an update of the app, restart Claude sessions that were already open.
+
 You need Node.js and the app itself, installed as described in the main README. Replace `<path>` below with the folder that holds this repository.
 
 ## Add it to Claude Code
@@ -35,7 +37,7 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 
 | Tool | What it does |
 |---|---|
-| `open_app` | Opens the app window if none is open |
+| `open_app` | Shows the board of this folder. Several open side by side |
 | `get_board` | Reads the projects, areas, components and connections |
 | `list_kinds` | Lists the kinds of components and areas |
 | `add_component`, `add_area`, `add_project` | Add something to the board |
@@ -52,7 +54,9 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | `say` | Shows a message beside Claude's cursor |
 | `undo`, `redo` | Step back or forward |
 | `screenshot` | Takes a picture of the board |
-| `list_files`, `open_file`, `new_file` | Work with board files |
+| `list_files` | Lists the boards of this folder, and the names of the others |
+| `use_boards` | Chooses which boards this folder, or only this session, works with |
+| `new_file` | Makes a new board for this folder |
 | `save_version`, `list_versions`, `restore_version` | Save the board and go back to an earlier version |
 
 ## Privacy

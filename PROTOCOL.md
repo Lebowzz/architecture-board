@@ -14,7 +14,9 @@ Claude --stdio--> mcp/index.mjs --WebSocket--> server/index.mjs --WebSocket--> t
 - While running, the server keeps `<data folder>/.server.json`: `{ "port": 4777, "token": "...", "pid": 123, "version": "1.0.0" }`. A leftover file may point to a server that is gone, so always test the connection.
 - Health check: `GET http://127.0.0.1:<port>/api/health` returns `{ "app": "architecture-board", "version", "windows": <open app windows>, "pid" }`.
 - Start: `node server/index.mjs` (add `--open` to open an app window too). It picks another port if 4777 is taken. If a server already runs for the same data folder, it does not start a second one: with `--open` it opens a window on the running one, then exits.
-- Open a window on a running server: `POST /api/open-window` with header `x-token: <token>`.
+- Open a window on a running server: `POST /api/open-window` with header `x-token: <token>`, and as JSON `{ "boards": ["name"] }` for certain boards. Several open side by side. When starting the server, use `--open --board=<name>`.
+- The health check also gives `boards`: the names of the boards on screen.
+- `<data folder>/.folders.json` says which boards the Claude sessions of a folder work with: `{ "<folder>": ["<board>"] }`. The MCP reads its folder from `CLAUDE_PROJECT_DIR`, or else uses the folder it was started in. `GET` and `PUT /api/folders` read and change it for the app.
 
 - Updates: `GET /api/update` says whether `main` on GitHub is newer (`/api/update/now` skips the 10-minute memory). `POST /api/update` installs it and starts the server again on the same port. On connecting, each window gets `{ "event": "hello", "build" }`, and loads again when the build has changed.
 
@@ -22,9 +24,9 @@ Claude --stdio--> mcp/index.mjs --WebSocket--> server/index.mjs --WebSocket--> t
 
 `ws://127.0.0.1:<port>/ws?role=controller&token=<token>&name=Claude`
 
-Send `{ "id": "1", "cmd": "add_component", "args": { ... } }`.
+Send `{ "id": "1", "cmd": "add_component", "board": "Shop", "args": { ... } }`. The command goes to the window last used among those that show that board. If there is none, the answer is `no_window` and nothing happened. Without `board` it works only while a single board is open.
 Get `{ "id": "1", "ok": true, "result": { ... } }` or `{ "id": "1", "ok": false, "error": "plain sentence", "code": "no_window" }`.
-`code` is `no_window` (no app window is open), `bad_args`, `not_found`, `timeout` or `failed`. Commands run one at a time, in order. Each takes about a second because the person sees a cursor do it. The server gives up after 60 s.
+`code` is `no_window` (no app window is open), `bad_args`, `not_found`, `timeout` or `failed`. Commands for one window run one at a time, in order. Different windows do not wait for each other. Each takes about a second because the person sees a cursor do it. The server gives up after 60 s.
 
 ## Commands
 
@@ -56,6 +58,7 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 | `list_files` | | `{ current, folder, files:[{name,modified}] }` |
 | `open_file` | `name` | `{ name }` |
 | `new_file` | `name, example?` (boolean) | `{ name }` |
+| `fill_example` | (only on an empty board) | `{}` |
 | `save_version` | `label` | `{ id }` |
 | `list_versions` | | `{ versions:[{id,time,label,kind,by}] }` (`kind`: `auto`, `named`, `safety`) |
 | `restore_version` | `id` | `{ restored }` (the current state is kept as a version first) |

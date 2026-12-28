@@ -53,6 +53,8 @@ The app looks on GitHub for a newer version when a window opens, every hour afte
 | Duplicate, remove | Ctrl+D, Delete |
 | Undo, redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
 | Move a little | Arrow keys in Boxes, with Shift for bigger steps |
+| Keep projects apart | Give each its own board: open the menu with the board's name and choose **New board**. Or click a project's name and choose **Copy to a board of its own** |
+| Open several boards | In the same menu, use the buttons beside a board: one opens it in another window, the other shows it **side by side** with this one. In a normal browser it opens as a tab |
 | Save a named version | Ctrl+S, or Versions |
 
 ## Your files
@@ -67,6 +69,8 @@ Boards are saved in `ArchitectureBoard` in your user folder (set `ARCHBOARD_HOME
 ## Let Claude work on it
 
 The [MCP server](mcp/README.md) lets Claude read and change the open board while you watch its cursor. You can press Stop at any time. What Claude reads becomes part of your conversation with Claude.
+
+Each project folder has its own board. The first time you ask Claude in a folder about the board, it asks which board belongs there, and remembers it. From then on, Claude in that folder works only on that board, whichever window is in front, so sessions in different projects do not get mixed up. When one session needs several boards, tell it which ones. The menu with the board's name shows which folders use the board, and can remove them.
 
 ## For developers
 
