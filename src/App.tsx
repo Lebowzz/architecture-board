@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, SelectionMode, useReactFlow, useViewportStore } from '@xyflow/react'
 import { AreaIcon, Shape, areas, categories, kinds } from './kinds'
-import { abs, boardText, boxAt, colors, isBox, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
+import { abs, boardText, boxAt, colors, isBox, lasso, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
 import { useDisk, type Version } from './disk'
 import { Box, Link, Part, Steps } from './canvas'
 import { ClaudeCursor, fit, listen, stage } from './control'
@@ -10,6 +10,7 @@ import { example } from './example'
 import { UpdateButton, UpdateDialog, UpdateNotice, look, useUpdates } from './updates'
 import { graph, levelOf, opened, shown } from './flow'
 import { following } from './carry'
+import { CLIP } from './clip'
 import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
 
@@ -106,7 +107,7 @@ function Details() {
       {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
       {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
       <div className="send"><span>A new project</span><button onClick={() => { const to = S.addProject(); give(to, false) }}>Move</button><button onClick={() => { const to = S.addProject(); give(to, true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(o.id, false)}>Move</button><button onClick={() => give(o.id, true)}>Copy</button></div>)}</>}
-      <div className="row">{movable && <button onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" onClick={() => S.remove(ids, [])}>Remove</button></div>
+      <div className="row">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" onClick={() => S.remove(ids, [])}>Remove</button></div>
     </aside>
   )
 }
@@ -264,6 +265,32 @@ function PatternBar() {
   )
 }
 
+/** Typing in a field, where the keys belong to the text. After choosing from a list, Ctrl keys work on the board again. */
+const typingIn = (t: EventTarget | null, cmd: boolean) => { const el = t instanceof Element ? t : undefined; return !!el?.closest('input:not([type="checkbox"]),textarea,dialog') || (!cmd && !!el?.closest('select')) }
+const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+const mouse = { x: -1, y: -1, down: { x: 0, y: 0 }, was: [] as string[] }
+const nodeAt = (x: number, y: number) => document.elementsFromPoint(x, y).map((m) => m.closest('.react-flow__node')?.getAttribute('data-id')).find(Boolean)
+
+/** Ctrl+C, Ctrl+X and Ctrl+V, through the browser's own events, so no permission is needed. */
+function onClipboard(e: ClipboardEvent) {
+  const B = useBoard.getState()
+  if (typingIn(e.target, true) || typingIn(document.activeElement, true) || !e.clipboardData) return
+  if (e.type === 'paste') {
+    const text = e.clipboardData.getData(CLIP)
+    if (!text || B.readOnly) return
+    e.preventDefault()
+    if (B.view === 'services') return B.say('Choose Flow or Boxes at the top, then paste.')
+    // Where the pointer is. In Flow, a project that was clicked comes first.
+    const over = document.elementFromPoint(mouse.x, mouse.y)?.closest('.react-flow') ? stage.flow!.screenToFlowPosition(mouse) : undefined, projects = B.nodes.filter((n) => n.type === 'project')
+    const home = () => { try { return JSON.parse(text).home } catch { return undefined } }, to = projects.find((n) => n.selected)?.id ?? (B.view === 'flow' && over ? boxAt(projectsShown(), over)?.id : undefined) ?? projects.find((n) => n.id === home())?.id ?? projects[0]?.id
+    if (!B.paste(text, B.view === 'boxes' && over ? { at: over } : { to })) B.say('That could not be pasted.')
+    return
+  }
+  if (!getSelection()?.isCollapsed) return
+  const cut = e.type === 'cut' && !B.readOnly, done = B.clip(B.nodes.filter((n) => n.selected).map((n) => n.id), cut)
+  if (done) { e.preventDefault(); e.clipboardData.setData(CLIP, done.text); e.clipboardData.setData('text/plain', done.names.join('\n')) }
+}
+
 export function App() {
   const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), board = useMemo(() => shown({ nodes, edges, view, open, plain }), [nodes, edges, view, open, plain]), isOpen = !!opened({ nodes, edges, view, open })
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
@@ -279,19 +306,22 @@ export function App() {
     const key = (e: KeyboardEvent) => {
       alt.current = e.altKey
       if (e.type === 'keyup') return
-      const typing = (e.target as HTMLElement).closest?.('input,textarea,select,dialog'), cmd = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), B = useBoard.getState()
+      const cmd = e.ctrlKey || e.metaKey, typing = typingIn(e.target, cmd), k = e.key.toLowerCase(), B = useBoard.getState()
       if (cmd && k === 's') { e.preventDefault(); if (!B.readOnly) void useDisk.getState().keep('Saved version').then(() => B.say('Version saved')).catch(oops); return }
       if (typing || B.readOnly) return
       const ids = B.nodes.filter((n) => n.selected).map((n) => n.id)
       if (cmd && k === 'z') { e.preventDefault(); e.shiftKey ? B.redo() : B.undo() }
       else if (cmd && k === 'y') { e.preventDefault(); B.redo() }
+      else if (B.view === 'services' && e.key !== 'Escape') { if (cmd && k === 'a') e.preventDefault(); return }
       else if (cmd && k === 'd') { e.preventDefault(); B.duplicate(ids) }
-      else if (cmd && k === 'a') { e.preventDefault(); B.select(B.nodes.filter((n) => n.type === 'part').map((n) => n.id)) }
+      else if (cmd && k === 'a') { e.preventDefault(); if (!opened(B)) B.select(graph(B).nodes.filter((n) => n.type === 'part').map((n) => n.id)) }
+      else if (B.view === 'boxes' && ids.length && !cmd && !e.altKey && arrows[e.key]) { e.preventDefault(); e.stopPropagation(); const [x, y] = arrows[e.key], far = e.shiftKey ? 40 : 10; B.nudge(ids, x * far, y * far) }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); B.remove(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
       else if (e.key === 'Escape') { if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else B.setSpot() }
     }
-    addEventListener('keydown', key); addEventListener('keyup', key)
-    return () => { removeEventListener('keydown', key); removeEventListener('keyup', key) }
+    const move = (e: PointerEvent) => { mouse.x = e.clientX; mouse.y = e.clientY }, clips = ['copy', 'cut', 'paste'] as const
+    addEventListener('keydown', key, true); addEventListener('keyup', key, true); addEventListener('pointermove', move, true); clips.forEach((c) => document.addEventListener(c, onClipboard))
+    return () => { removeEventListener('keydown', key, true); removeEventListener('keyup', key, true); removeEventListener('pointermove', move, true); clips.forEach((c) => document.removeEventListener(c, onClipboard)) }
   }, [])
   // Opening a component moves the view to its steps; closing goes back to where the person was.
   const back = useRef<{ x: number; y: number; zoom: number }>(undefined)
@@ -335,11 +365,20 @@ export function App() {
       {view !== 'services' && <Toolbar />}
       <div className="body">
         {shelf && !readOnly && view !== 'services' && <Library />}
-        <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${far ? 'far' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
+        <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${far ? 'far' : ''}`} onPointerDownCapture={(e) => { getSelection()?.removeAllRanges(); mouse.down = { x: e.clientX, y: e.clientY }; mouse.was = useBoard.getState().nodes.filter((n) => n.selected).map((n) => n.id) }} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
           onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); place(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
           <ReactFlow<BNode, BEdge> nodes={board.nodes} edges={board.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
-            onPaneClick={() => S.setOpen()}
+            onPaneClick={() => S.setOpen()} multiSelectionKeyCode={['Shift', 'Control', 'Meta']}
+            onSelectionStart={() => { lasso.base = new Set(mouse.was); S.select(mouse.was) }}
+            onSelectionEnd={(e) => {
+              lasso.base = undefined
+              // A click with a shaky hand is still a click.
+              const { x, y } = mouse.down, id = Math.hypot(e.clientX - x, e.clientY - y) < 5 ? nodeAt(x, y) : undefined
+              if (id) S.select(mouse.was.includes(id) ? mouse.was.filter((i) => i !== id) : [...mouse.was, id])
+            }}
             onNodeClick={(e, n) => {
+              // A plain click on one of several selected components selects only that one.
+              if (!e.shiftKey && !e.ctrlKey && !e.metaKey && nodes.filter((m) => m.selected).length > 1) S.select([n.id])
               if (view !== 'flow' || e.shiftKey || e.ctrlKey || e.metaKey || n.type === 'steps') { if (n.type === 'steps') S.setStep(); return }
               S.setStep()
               if (n.data.stages?.length) S.setOpen(n.id)

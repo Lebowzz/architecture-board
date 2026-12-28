@@ -45,9 +45,11 @@ The app looks on GitHub for a newer version when a window opens, every hour afte
 | See the steps inside a workflow | In Flow, click a component that says how many steps it has. Click a step for details, and Esc to go back. Claude can add the steps |
 | Mark a design pattern, such as Adapter | Click the component and choose it under Design pattern |
 | See where a pattern is used | Click it in the Patterns bar at the top |
-| Select several | Shift and drag, or Ctrl and click |
-| Remove | Delete key |
-| Undo, redo, duplicate | Ctrl+Z, Ctrl+Y, Ctrl+D |
+| Select several | Hold Shift (or Ctrl) and click them, or hold Shift and drag a box around them. Ctrl+A selects all, Esc none |
+| Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V. In Boxes it lands at the pointer. In Flow it goes into the project you clicked, or else the one under the pointer. It also works between boards and windows |
+| Duplicate, remove | Ctrl+D, Delete |
+| Undo, redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
+| Move a little | Arrow keys in Boxes, with Shift for bigger steps |
 | Save a named version | Ctrl+S, or Versions |
 
 ## Your files

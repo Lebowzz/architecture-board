@@ -6,6 +6,7 @@ import { readStages, type Panel, type Stage } from './steps'
 import type { Guide, Route } from './flow'
 import { structure } from './structure'
 import { carry, remap, type Carry } from './carry'
+import { clipOf, paste, readClip } from './clip'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -34,7 +35,7 @@ export type Board = { nodes: BNode[]; edges: BEdge[] }
 export const HEADER = 44
 const GAP = 16
 /** Where the contents of a box may start. A project's name sits above it, an area's name inside it. */
-const top = (box: BNode) => (box.type === 'project' ? 20 : HEADER + 4)
+export const top = (box: BNode) => (box.type === 'project' ? 20 : HEADER + 4)
 export const colors = ['#2456d6', '#0b7a53', '#d2460c', '#7a35c9', '#b3174d', '#0a7286', '#7c5a00', '#4a5060']
 
 export const uid = () => Math.random().toString(36).slice(2, 10)
@@ -236,6 +237,11 @@ type State = Board & {
   flip(id: string): void
   remove(nodeIds: string[], edgeIds: string[]): void
   duplicate(ids: string[]): void
+  /** What to put on the clipboard for these. Cutting takes them off the board. */
+  clip(ids: string[], cut?: boolean): { text: string; names: string[] } | undefined
+  /** False when it is not something copied from a board */
+  paste(text: string, o: { at?: XYPosition; to?: string }): boolean
+  nudge(ids: string[], dx: number, dy: number): void
   /** Shows a board that is already on disk. Nothing to undo. */
   show(b: Board): void
   /** Replaces the board as an edit that can be undone. */
@@ -243,6 +249,8 @@ type State = Board & {
 }
 
 let lastPatch = ''
+/** While a selection box is drawn: what was selected before it, which stays selected. */
+export const lasso: { base?: Set<string> } = {}
 export const useBoard = create<State>((set, get) => {
   const now = (): Board => ({ nodes: get().nodes, edges: get().edges })
   const remember = () => { lastPatch = ''; set((s) => ({ past: [...s.past.slice(-79), { nodes: s.nodes, edges: s.edges }], future: [] })) }
@@ -266,7 +274,12 @@ export const useBoard = create<State>((set, get) => {
     setView: (view) => { try { localStorage.setItem('view', view) } catch { /* fine */ } if (view === 'services') get().select([]); set({ view, dropOn: undefined, open: undefined, step: undefined, listed: false }) },
     // Only the Boxes view shows the saved places, so only there can dragging change them.
     onNodesChange: (c) => set((s) => {
-      const next = c.applyTo(s.nodes)
+      let next = c.applyTo(s.nodes)
+      if (lasso.base) {
+        // A selection box takes components, not the areas and projects it happens to touch.
+        const base = lasso.base, parts = new Set((s.plain && s.view === 'flow' ? structure(s) : s).nodes.filter((n) => n.type === 'part').map((n) => n.id))
+        next = next.map((n) => { const on = base.has(n.id) || (parts.has(n.id) && !!n.selected); return on === !!n.selected ? n : { ...n, selected: on } })
+      }
       if (s.view === 'boxes') return { nodes: next }
       const was = new Map(s.nodes.map((n) => [n.id, n]))
       const nodes = next.map((n) => {
@@ -276,7 +289,7 @@ export const useBoard = create<State>((set, get) => {
       })
       return nodes.length === s.nodes.length && nodes.every((n, i) => n === s.nodes[i]) ? s : { nodes }
     }),
-    onEdgesChange: (c) => set((s) => ({ edges: c.applyTo(s.edges) })),
+    onEdgesChange: (c) => set((s) => { const edges = c.applyTo(s.edges); return { edges: lasso.base ? edges.map((e) => (e.selected ? { ...e, selected: false } : e)) : edges } }),
     remember,
     undo: () => { lastPatch = ''; set((s) => (s.past.length ? { ...s.past.at(-1)!, past: s.past.slice(0, -1), future: [now(), ...s.future], toast: undefined } : s)) },
     redo: () => { lastPatch = ''; set((s) => (s.future.length ? { ...s.future[0], future: s.future.slice(1), past: [...s.past, now()], toast: undefined } : s)) },
@@ -418,6 +431,34 @@ export const useBoard = create<State>((set, get) => {
       let nodes = [...only(board.nodes, new Set()), ...c.nodes.map((n) => (heads.has(n.id) ? { ...n, position: { x: n.position.x + 28, y: n.position.y + 28 } } : n))]
       for (const p of new Set(chosen.map((n) => n.parentId))) nodes = grow(nodes, p)
       set({ nodes: sorted(nodes), edges: [...board.edges, ...c.edges] })
+    },
+    clip: (ids, cut) => {
+      const s = get(), done = clipOf(now(), ids, s.plain && s.view === 'flow' ? (s.tools || cut ? 'tools' : 'only') : undefined)
+      if (!done) return undefined
+      const what = done.names.length === 1 ? done.names[0] : `${done.names.length} components`
+      if (cut) get().remove(done.ids, [])
+      get().say(`${cut ? 'Cut' : 'Copied'} ${what}. Ctrl+V pastes it`, cut)
+      return done
+    },
+    paste: (text, o) => {
+      const clip = readClip(text)
+      if (!clip) return false
+      const done = paste(now(), clip, o), n = done.ids.length
+      remember()
+      set({ nodes: done.nodes, edges: done.edges, open: undefined, step: undefined, spot: undefined })
+      get().say(`Pasted ${n === 1 ? done.nodes.find((m) => m.id === done.ids[0])!.data.label : `${n} components`}${done.where ? ` into ${done.where}` : ''}`, true)
+      return true
+    },
+    nudge: (ids, dx, dy) => {
+      const { nodes } = now(), chosen = new Set(ids), tops = nodes.filter((n) => chosen.has(n.id) && !withInside(nodes, [...chosen].filter((i) => i !== n.id)).has(n.id))
+      if (!tops.length) return
+      rememberTyping(`nudge ${ids}`)
+      const moving = new Set(tops.map((n) => n.id)), box = (n: BNode) => nodes.find((m) => m.id === n.parentId)
+      // All of them stop when one reaches the edge, so they keep their arrangement.
+      for (const n of tops) { const b = box(n); if (b) { dx = Math.max(dx, Math.min(0, 12 - n.position.x)); dy = Math.max(dy, Math.min(0, top(b) - n.position.y)) } }
+      let next = nodes.map((n) => (moving.has(n.id) ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n))
+      for (const p of new Set(tops.map((n) => n.parentId))) next = grow(next, p)
+      set({ nodes: next })
     },
     show: (b) => { lastPatch = ''; set({ ...b, past: [], future: [], toast: undefined, spot: undefined, open: undefined, step: undefined, held: undefined }) },
     replace: (b, text) => { remember(); set({ ...b }); get().say(text, true) },

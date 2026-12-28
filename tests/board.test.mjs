@@ -37,6 +37,9 @@ const drag = async (page, a, b) => { await page.mouse.move(a.x, a.y); await page
 const find = (file, name) => file.board.nodes.filter((n) => n.data.label === name)
 const projectOf = (file, n) => { while (n && n.type !== 'project') n = file.board.nodes.find((m) => m.id === n.parentId); return n?.data.label }
 const saved = async (page) => { await page.waitForTimeout(250); await page.locator('.saved.saved').waitFor() ; await page.waitForFunction(() => document.querySelector('.saved')?.textContent === 'Saved') }
+/** A board as text, whether or not it has been saved again since. */
+const tidy = (v) => (Array.isArray(v) ? v.map(tidy) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== '' && x !== false && !(Array.isArray(x) && !x.length)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, tidy(x)])) : v)
+const same = (b) => JSON.stringify(tidy({ nodes: b.nodes, edges: b.edges.map((e) => [e.source, e.target, e.data ?? {}]) }))
 const areaSpot = async (page, name) => { const b = await page.locator('.react-flow__node-area', { hasText: name }).first().boundingBox(); return b }
 
 const tests = {
@@ -185,6 +188,56 @@ const tests = {
     f = await disk(); const old = mine('Shop next'), copy = mine('New Shop next'); assert.equal(copy.length, old.length)
     const tool = copy.find((n) => n.data.label === 'Tool server'); assert.ok(tool.data.stages.flatMap((g) => g.steps).flatMap((s) => s.uses ?? []).every((u) => copy.some((n) => n.id === u.id)), 'the steps use the copies')
   }, 'flow'),
+  'keys in Flow: select several, copy, cut, paste, undo': () => world(async ({ page, disk }) => {
+    const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), on = async () => (await page.locator('.react-flow__node.selected').evaluateAll((l) => l.map((n) => n.getAttribute('data-id')))).sort()
+    const mine = (f, name) => f.board.nodes.filter((n) => n.type === 'part' && projectOf(f, n) === name).map((n) => n.data.label).sort(), toast = (t) => page.locator('.toast', { hasText: t }).waitFor(), text = async (f) => same(f.board)
+    let f = await disk(); const first = await text(f), next = mine(f, 'Shop next'), today = mine(f, 'Shop today')
+    // Shift adds and takes away, also when the hand moves a little.
+    await at('s4').click(); await at('s5').click({ modifiers: ['Shift'] }); await at('s8').click({ modifiers: ['Control'] }); assert.deepEqual(await on(), ['s4', 's5', 's8'])
+    await at('s8').click({ modifiers: ['Shift'] }); assert.deepEqual(await on(), ['s4', 's5'])
+    const m = await middle(at('s8')); await page.keyboard.down('Shift'); await page.mouse.move(m.x, m.y); await page.mouse.down(); await page.mouse.move(m.x + 2, m.y + 1); await page.mouse.up(); await page.keyboard.up('Shift'); assert.deepEqual(await on(), ['s4', 's5', 's8'], 'a shaky click')
+    // Copy into the project under the pointer, with the connections between them.
+    await page.keyboard.press('Control+c'); await toast('Copied 3 components'); const n5 = await middle(at('n5')); await page.mouse.move(n5.x, n5.y); await page.keyboard.press('Control+v'); await toast('Pasted 3 components into Shop next'); await saved(page)
+    f = await disk(); assert.deepEqual(mine(f, 'Shop next'), [...next, 'Orders', 'Stock', 'Order emails'].sort()); assert.deepEqual(mine(f, 'Shop today'), today)
+    const of = (l) => f.board.nodes.find((n) => n.data.label === l && projectOf(f, n) === 'Shop next' && n.data.from === 'Shop today').id; for (const l of ['Stock', 'Order emails']) assert.ok(f.board.edges.some((e) => e.source === of('Orders') && e.target === of(l)), `Orders to ${l}`)
+    await page.keyboard.press('Control+z'); await saved(page); assert.equal(await text(await disk()), first, 'undo'); await page.keyboard.press('Control+Shift+z'); await saved(page); assert.equal(mine(await disk(), 'Shop next').length, next.length + 3, 'redo'); await page.keyboard.press('Control+z')
+    // Cut, then paste into a project that was clicked.
+    await at('s8').click(); await page.keyboard.press('Control+x'); await toast('Cut Order emails'); await saved(page); assert.ok(!mine(await disk(), 'Shop today').includes('Order emails'))
+    await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop next' }).click(); await page.mouse.move(5, 5); await page.keyboard.press('Control+v'); await toast('Pasted Order emails into Shop next'); await saved(page); assert.ok(mine(await disk(), 'Shop next').includes('Order emails'))
+    await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await saved(page); assert.equal(await text(await disk()), first)
+    // Text fields keep their own keys, and a list gives Ctrl keys back.
+    await at('s8').click(); await page.locator('#d-name').click(); await page.keyboard.press('Control+a'); await page.keyboard.press('Control+c'); await page.keyboard.press('End'); await page.keyboard.press('Control+v'); assert.equal(await page.locator('#d-name').inputValue(), 'Order emailsOrder emails')
+    await at('s4').click(); await page.keyboard.press('Control+z'); await saved(page); assert.equal(await text(await disk()), first, 'undo after typing')
+    await at('s8').click(); await page.locator('#d-kind').selectOption('queue'); await page.locator('#d-kind').focus(); await page.keyboard.press('Control+z'); await saved(page); assert.equal(await text(await disk()), first, 'undo after a list')
+    // A project becomes a new project, with its steps pointing at its own parts.
+    await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop next' }).click(); await page.keyboard.press('Control+c'); await page.keyboard.press('Control+v'); await toast('Pasted Shop next copy'); await saved(page)
+    f = await disk(); assert.deepEqual(mine(f, 'Shop next copy'), next); assert.equal(mine(f, 'Shop next').length, next.length)
+    const copies = new Set(f.board.nodes.filter((n) => projectOf(f, n) === 'Shop next copy').map((n) => n.id)), uses = f.board.nodes.filter((n) => copies.has(n.id)).flatMap((n) => n.data.stages ?? []).flatMap((g) => g.steps).flatMap((s) => s.uses ?? []); assert.ok(uses.length && uses.every((u) => copies.has(u.id)))
+    // Into another board.
+    await page.locator('[data-do="files"]').click(); await page.getByRole('button', { name: 'New from the example' }).click(); await page.waitForFunction(() => document.querySelector('[data-do="files"]').textContent !== 'Example'); const second = await page.locator('[data-do="files"]').textContent(); await page.waitForTimeout(600)
+    await page.mouse.move(5, 5); await page.keyboard.press('Control+v'); await toast('Pasted Shop next copy'); await saved(page); assert.deepEqual(mine(await disk(second), 'Shop next copy'), next)
+  }, 'flow'),
+  'keys: structure only, Services and Boxes': () => world(async ({ page, disk }) => {
+    const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), text = async () => same((await disk()).board), count = () => page.locator('.react-flow__node.selected').count(), mine = (f, name) => f.board.nodes.filter((n) => n.type === 'part' && projectOf(f, n) === name)
+    const first = await text(), next = mine(await disk(), 'Shop next').length
+    // Selecting all takes only what is shown. In Services there is nothing to select or remove.
+    await page.locator('[data-view="services"]').click(); await page.locator('section.services').waitFor(); await page.keyboard.press('Control+a'); await page.keyboard.press('Delete'); await page.waitForTimeout(300); await saved(page); assert.equal(await text(), first, 'nothing removed in Services')
+    await page.locator('[data-view="flow"]').click(); await page.locator('[data-take="structure"]').click(); await part(page, 'One big application').waitFor(); await page.keyboard.press('Control+a'); await page.waitForTimeout(200); assert.equal(await count(), await page.locator('.react-flow__node-part').count())
+    // Copying there takes the resources, not the tools inside.
+    await page.keyboard.press('Escape'); assert.equal(await count(), 0); await at('shop-run').click(); await at('s2').click({ modifiers: ['Shift'] }); await page.keyboard.press('Control+c'); await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop next' }).click(); await page.keyboard.press('Control+v'); await saved(page)
+    let f = await disk(); assert.equal(mine(f, 'Shop next').length, next + 2); assert.ok(mine(f, 'Shop next').some((n) => n.data.label === 'One big application')); await page.keyboard.press('Control+z'); await page.locator('[data-take="everything"]').click()
+    // Boxes: a box drawn with Shift adds components only, and they move together with one undo.
+    await page.locator('[data-view="boxes"]').click(); await page.waitForTimeout(700); await at('s1').click(); const a = await at('s4').boundingBox(), b = await at('s5').boundingBox(), x = Math.min(a.x, b.x) - 6, y = Math.min(a.y, b.y) - 6
+    await page.keyboard.down('Shift'); await drag(page, { x, y }, { x: Math.max(a.x + a.width, b.x + b.width) + 4, y: Math.max(a.y + a.height, b.y + b.height) + 4 }); await page.keyboard.up('Shift')
+    const picked = await page.locator('.react-flow__node.selected').evaluateAll((l) => l.map((n) => [n.getAttribute('data-id'), n.className.includes('node-part')])); for (const id of ['s1', 's4', 's5']) assert.ok(picked.some((p) => p[0] === id), id); assert.ok(picked.every((p) => p[1]), 'components only'); assert.equal(await page.locator('.link.on').count(), 0)
+    const spot = async (id) => find({ board: (await disk()).board }, (await disk()).board.nodes.find((n) => n.id === id).data.label)[0].position, p4 = await spot('s4'), p5 = await spot('s5')
+    const c = await middle(at('s4')); await drag(page, c, { x: c.x + 30, y: c.y + 20 }); await saved(page); const q4 = await spot('s4'), q5 = await spot('s5'); assert.ok(q4.x > p4.x); assert.equal(Math.round(q4.x - p4.x), Math.round(q5.x - p5.x), 'move together')
+    await page.keyboard.press('Control+z'); await saved(page); assert.equal(await text(), first, 'one undo')
+    await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await saved(page); assert.equal((await spot('s4')).x, p4.x + 20); await page.keyboard.press('Control+z'); await saved(page); assert.equal(await text(), first, 'arrows undo at once')
+    // Pasting lands at the pointer.
+    await at('s8').click(); await page.keyboard.press('Control+c'); const box = await page.locator('.react-flow__node-project').nth(1).boundingBox(), to = { x: box.x + box.width / 2, y: box.y + box.height * 0.86 }; await page.mouse.move(to.x, to.y); await page.keyboard.press('Control+v'); await page.waitForTimeout(300)
+    const got = await middle(page.locator('.react-flow__node.selected')); assert.ok(Math.hypot(got.x - to.x, got.y - to.y) < 36, 'at the pointer, or just beside a component that is exactly there'); await page.keyboard.press('Control+v'); await saved(page); f = await disk(); assert.equal(find(f, 'Order emails').filter((n) => projectOf(f, n) === 'Shop next').length, 2)
+  }),
   'services: overview, filter, open steps and come back': () => world(async ({ page, disk }) => {
     const before = JSON.stringify((await disk()).board)
     await page.locator('[data-view="services"]').click(); const row = page.locator('[data-service]').filter({ has: page.locator('th button', { hasText: 'Tool server' }) })
