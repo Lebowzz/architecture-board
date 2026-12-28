@@ -2,7 +2,8 @@ import { create } from 'zustand'
 import { example } from './example'
 import { asked, here } from './panes'
 import { practising } from './practice/boundary'
-import { boardText, parseBoard, useBoard, type Board } from './store'
+import { boardText, parseBoard, projectOf, useBoard, type BNode, type Board } from './store'
+import type { PutBack } from './putback'
 
 export type FileRow = { name: string; modified: string }
 export type Version = { id: string; time: string; label: string; kind: 'auto' | 'named' | 'safety'; by: string; parts: number }
@@ -38,6 +39,11 @@ type Disk = {
   flush(): Promise<void>
   loadVersions(): Promise<void>
   keep(label: string, by?: string): Promise<string>
+  /** The board as it was in a version. */
+  boardOf(id: string): Promise<Board>
+  /** Keeps a state from before a change as a version. */
+  snapshot(label: string, board: Board): Promise<void>
+  putBack(project: string, old: Board, o: PutBack): Promise<void>
   look(v?: Version): Promise<void>
   restore(id: string, by?: string): Promise<string>
 }
@@ -104,6 +110,14 @@ export const useDisk = create<Disk>((set, get) => ({
   },
   loadVersions: async () => { const n = get().name; if (n) { const r = await api('GET', f(n, '/versions')); if (get().name === n) set({ versions: r.versions }) } },
   keep: async (label, by = 'You') => { await get().flush(); const r = await api('POST', f(get().name!, '/versions'), { label, by }); await get().loadVersions(); return r.id },
+  boardOf: async (id) => parseBoard(JSON.stringify((await api('GET', f(get().name!, `/versions/${id}`))).board)),
+  snapshot: async (label, board) => { noted = board.nodes; await api('POST', f(get().name!, '/versions'), { label, by: useBoard.getState().by, board: plain(board) }) },
+  putBack: async (project, old, o) => {
+    const { nodes, edges } = useBoard.getState()
+    await get().snapshot(`Before putting back ${nodes.find((n) => n.id === project)!.data.label}`, { nodes, edges })
+    useBoard.getState().putBack(project, old, o)
+    await get().loadVersions()
+  },
   look: async (v) => {
     if (!v) { const n = get().name; if (n) { set({ looking: undefined }); await get().open(n) } return }
     if (!get().looking) await get().flush()
@@ -122,6 +136,13 @@ export const useDisk = create<Disk>((set, get) => ({
   },
 }))
 
+/** The state that was kept last, so it is not kept twice. */
+let noted: BNode[] | undefined
+function leftHome(old: BNode[], now: BNode[]) {
+  if (old.every((n, i) => n.id === now[i]?.id && n.parentId === now[i].parentId)) return []
+  const was = new Map(old.map((n) => [n.id, n]))
+  return now.filter((n) => n.type === 'part' && was.has(n.id) && projectOf(old, n.id) && projectOf(old, n.id)!.id !== projectOf(now, n.id)?.id)
+}
 useBoard.subscribe((s, p) => {
   if (quiet || (s.nodes === p.nodes && s.edges === p.edges) || useDisk.getState().looking) return
   // Selecting or measuring something is not an edit.
@@ -130,6 +151,12 @@ useBoard.subscribe((s, p) => {
     && s.edges.every((e, i) => { const o = p.edges[i]; return e === o || (e.id === o.id && e.data === o.data && e.source === o.source) })
   if (same) return
   dirty = true
+  // Just before something leaves its project, the board is kept, so the project can be put back later.
+  const before = s.past.at(-1), left = s.past === p.past && before && before.nodes !== noted ? leftHome(before.nodes, s.nodes) : []
+  if (left.length) {
+    const to = projectOf(s.nodes, left[0].id)?.data.label ?? 'the open board'
+    void useDisk.getState().snapshot(`Before moving ${left.length > 1 ? `${left.length} components` : left[0].data.label} to ${to}`.slice(0, 120), before!).catch(() => {})
+  }
   if (useDisk.getState().state !== 'failed') useDisk.setState({ state: 'saving' })
   clearTimeout(timer)
   timer = setTimeout(() => void useDisk.getState().flush().then(() => useDisk.getState().loadVersions()).catch(() => {}), 700)

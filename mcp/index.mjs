@@ -267,6 +267,7 @@ const commands = [
   ['screenshot', `Get a picture of the board. Use it to check the layout after making changes; use get_board for ids and text. ${USER_CONTENT}`, reads, { project }],
   ['save_version', 'Save a named version of the board to go back to. Use before big changes.', adds, { label: z.string().min(1).describe('What this version is, in a few words') }],
   ['list_versions', `List the saved versions of the open board. ${USER_CONTENT}`, reads, {}],
+  ['put_back_project', 'Put one project back to how it was, and leave the rest of the board. Use it when parts were moved out of a project and it should be whole again. Without version, it changes nothing and returns the states to choose from. By default only what is missing comes back, later changes stay, and another project that holds a moved part keeps its own copy. The current state is kept as a version first. Only when the user wants it.', changes, { project: id.describe('Project id'), version: id.optional().describe('One of the returned choices'), everything: z.boolean().optional().describe('Also undo later changes in the project'), take_out: z.boolean().optional().describe('Remove the moved parts from the other project instead of leaving copies') }],
   ['restore_version', 'Put the board back to a saved version. The current state is saved as a version first. Only when the user wants it.', changes, { id: id.describe('Version id from list_versions') }],
 ];
 

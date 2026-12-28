@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { graph, levelOf, opened } from './flow'
 import { joins } from './gap'
 import { stage } from './control'
+import { cameFrom, usePutBack } from './putbackdialog'
 import { inOrder, projectOf, statuses, levels, useBoard, type BNode } from './store'
 
 export type Spot = { x: number; y: number; node?: string; edge?: string }
@@ -96,7 +97,7 @@ export function Menu(go: Do) {
     rows.push(item('fit', 'Zoom to this project', () => go.zoomTo(stageNode(raw.id) ?? raw)))
     if (edit) {
       if (B.view === 'flow' && row.length > 1) rows.push(item('first', B.across ? 'Move left' : 'Move up', () => B.reorder(raw.id, row[i - 1]), { off: !i }), item('last', B.across ? 'Move right' : 'Move down', () => B.reorder(raw.id, row[i + 2]), { off: i === row.length - 1 }))
-      line(); rows.push(item('open', 'New project from its structure', () => { B.begin(raw.id, true); go.fit() }), item('twice', 'New project from all of it', () => { B.begin(raw.id, false); go.fit() }))
+      line(); rows.push(item('open', 'New project from its structure', () => { B.begin(raw.id, true); go.fit() }), item('twice', 'New project from all of it', () => { B.begin(raw.id, false); go.fit() }), item('undo', 'Put it back to how it was…', () => usePutBack.setState({ ask: { project: raw.id } })))
       if (row.length > 1) rows.push(item('board', 'Copy to a board of its own', () => go.ownBoard(raw)))
       if (go.paste) rows.push(item('paste', 'Paste here', () => { B.select([raw.id]); go.paste!() }, { key: 'Ctrl+V' }))
       line(); rows.push(item('gone', 'Remove the project', () => B.remove([raw.id], []), { danger: true }))
@@ -113,6 +114,8 @@ export function Menu(go: Do) {
     if (edit) {
       if (!plain) rows.push(item('cut', 'Cut', () => copy('cut'), { key: 'Ctrl+X' }), item('twice', 'Duplicate', () => B.duplicate(ids), { key: 'Ctrl+D' }))
       if (one && part) { line(); rows.push(<div key="marks">{chips('Decision', statuses, raw!.data.status, (id) => B.patch(n.id, { status: id as never }))}{chips('Importance', levels, levelOf(raw!.data), (id) => { if (id) B.patch(n.id, { level: id as never }) })}</div>) }
+      const home = one && part ? cameFrom(B.nodes, raw) : undefined
+      if (home) { line(); rows.push(item('undo', `Bring it back to ${home.data.label}…`, () => usePutBack.setState({ ask: { project: home.id, node: n.id } }))) }
       if (!plain) {
         line(); const gap = one && part ? joins(B, n.id).length : 0
         if (gap) rows.push(item('join', 'Remove, and join what is around it', () => removeSeen(ids, [], true)))

@@ -212,6 +212,28 @@ const tests = {
     // Zoomed out, the dots to drag from can still be hit.
     await at('s4').hover(); assert.ok((await at('s4').locator('.react-flow__handle').first().boundingBox()).width >= 7)
   }, 'flow'),
+  'put a project back after something moved away': () => world(async ({ page, env, disk }) => {
+    const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), inside = (f, name) => f.board.nodes.filter((n) => n.type !== 'project' && projectOf(f, n) === name), edges = (f) => f.board.edges.map((e) => `${e.source}>${e.target}`).sort()
+    const mine = (f, name) => { const ids = new Set(inside(f, name).map((n) => n.id)); return JSON.stringify(tidy([inside(f, name).map((n) => [n.id, n.parentId, n.position, { ...n.data, after: undefined }]).sort((a, b) => (a[0] < b[0] ? -1 : 1)), f.board.edges.filter((e) => ids.has(e.source) || ids.has(e.target)).map((e) => [e.source, e.target, e.data ?? {}]).sort()])) }
+    const f0 = await disk(), today = mine(f0, 'Shop today'), next = mine(f0, 'Shop next')
+    // Orders moves to the other project, and then the first project changes a little.
+    const move = async () => { await page.locator('[data-take="move"]').click(); await drag(page, await middle(at('s4')), await middle(at('n5'))); await page.locator('.toast', { hasText: 'Moved Orders' }).waitFor(); await page.waitForTimeout(700) }
+    await move(); await at('s2').click(); await page.locator('#d-name').fill('Web shop 2'); await saved(page); let f = await disk(); assert.notEqual(mine(f, 'Shop today'), today)
+    // Bring it back from the component itself: the other project keeps a copy, and the later change stays.
+    await at('s4').click({ button: 'right' }); await page.getByRole('menuitem', { name: 'Bring it back to Shop today…' }).click(); await page.locator('.states button[aria-pressed="true"]', { hasText: 'Before moving Orders to Shop next' }).waitFor(); assert.ok(await page.locator('.choice').evaluateAll((l) => l.length && l.every((c) => { const i = c.querySelector('input').getBoundingClientRect(), t = c.querySelector('b').getBoundingClientRect(); return i.width < 30 && t.left - i.right < 20 })), 'each choice sits beside its words'); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS })
+    await page.locator('[data-do="put-back"]').click(); await page.locator('.putback').waitFor({ state: 'detached' }); await saved(page); f = await disk()
+    assert.equal(find(f, 'Orders').filter((n) => n.type === 'part' && n.data.kind === find(f0, 'Orders').find((x) => x.id === 's4').data.kind).length, 2); assert.equal(projectOf(f, f.board.nodes.find((n) => n.id === 's4')), 'Shop today'); assert.equal(f.board.nodes.find((n) => n.id === 's2').data.label, 'Web shop 2')
+    f.board.nodes.find((n) => n.id === 's2').data.label = 'Web shop'; assert.equal(mine(f, 'Shop today'), today, 'as fresh as before, with its connections')
+    const copy = inside(f, 'Shop next').find((n) => n.data.label === 'Orders' && n.data.from === 'Shop today'); assert.ok(copy && edges(f).includes(`n5>${copy.id}`), 'the copy keeps its place'); const old = new Set(inside(f, 'Shop today').map((n) => n.id)); assert.ok(!f.board.edges.some((e) => (e.source === copy.id && old.has(e.target)) || (e.target === copy.id && old.has(e.source))), 'and has nothing to do with the first project any more')
+    await page.keyboard.press('Control+z'); await saved(page); f = await disk(); assert.equal(projectOf(f, f.board.nodes.find((n) => n.id === 's4')), 'Shop next')
+    // Everything back, and out of the other project: both are as they were.
+    await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop today' }).click(); await page.locator('[data-do="put-back-ask"]').click(); await page.locator('[data-state^="Before moving Orders"]').click(); await page.locator('[data-choose="all"]').check(); await page.locator('[data-choose="out"]').check(); await page.locator('[data-do="put-back"]').click(); await page.locator('.putback').waitFor({ state: 'detached' }); await saved(page)
+    f = await disk(); assert.equal(mine(f, 'Shop today'), today); assert.equal(mine(f, 'Shop next'), next); assert.deepEqual(edges(f), edges(f0))
+    // The same for Claude, which first gets the states to choose from.
+    await move(); await saved(page); const c = await claude(env, 'shop', ['Example']), call = async (name, args) => { const r = await c.callTool({ name, arguments: args }); assert.ok(!r.isError, r.content[0].text); return JSON.parse(r.content[0].text) }
+    try { const id = f.board.nodes.find((n) => n.data.label === 'Shop today').id, { choices } = await call('put_back_project', { project: id }), one = choices.find((x) => x.label.startsWith('Before moving Orders')); assert.deepEqual(one.missing_now, [{ name: 'Orders', now_in: 'Shop next' }]); assert.deepEqual((await call('put_back_project', { project: id, version: one.version, take_out: true })).brought_back, ['s4']) } finally { await c.close() }
+    await saved(page); f = await disk(); assert.equal(mine(f, 'Shop today'), today); assert.equal(find(f, 'Orders').length, find(f0, 'Orders').length)
+  }, 'flow'),
   'boards side by side, and a project on a board of its own': () => world(async ({ page, env, disk }) => {
     // Copy a project out. The board it was on stays the same.
     const was = same((await disk()).board); await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop next' }).click()

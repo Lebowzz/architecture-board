@@ -43,7 +43,7 @@ function route(method: string, [area, name, sub, id, act]: string[], b: any): un
   }
   if (sub === 'versions') {
     if (!id && method === 'GET') return { versions: r.versions.map(({ board, ...v }) => ({ ...v, parts: board.nodes.filter((n) => n.type === 'part').length })).sort((x, y) => y.time.localeCompare(x.time)) }
-    if (!id && method === 'POST') { const v = version(r.board, b.label?.trim() || 'Saved version', 'named', b.by); r.versions.push(v); return { id: v.id } }
+    if (!id && method === 'POST') { const v = version(b.board ?? r.board, b.label?.trim() || 'Saved version', b.board ? 'auto' : 'named', b.by); r.versions.push(v); return { id: v.id } }
     const v = r.versions.find((x) => x.id === id); if (!v) throw new No(404, 'That version no longer exists.')
     if (!act && method === 'GET') return copy(v)
     if (act === 'restore') { r.versions.push(version(r.board, 'Before going back', 'safety')); write(r, v.board); return { ...read(r), restored: v.label } }

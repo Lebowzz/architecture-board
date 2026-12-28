@@ -106,9 +106,11 @@ export const save = (name, rev, board, by) => lock(cleanName(name), async () => 
   await writeSafe(boardPath(name), pack(rev + 1, board))
   return { rev: rev + 1 }
 })
-export const addVersion = (name, label, by) => lock(cleanName(name), async () => {
+/** With a board, keeps that one instead of what is saved: the state from before a change. Such versions make room for newer ones. */
+export const addVersion = (name, label, by, board) => lock(cleanName(name), async () => {
   const text = typeof label === 'string' && label.trim() ? label.trim().slice(0, 120) : 'Saved version'
-  return { id: await keep(name, (await read(name)).board, { label: text, kind: 'named', by: who(by) }) }
+  const now = (await read(name)).board
+  return { id: await keep(name, board === undefined ? now : checkBoard(board), { label: text, kind: board === undefined ? 'named' : 'auto', by: who(by) }) }
 })
 export const restore = (name, id, by) => lock(cleanName(name), async () => {
   const old = await version(name, id), now = await read(name)

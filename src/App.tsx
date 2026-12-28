@@ -16,6 +16,7 @@ import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
 import { Menu, Picking, cancelPick, link, removeSeen, targetAt, useMenu } from './menu'
 import { LibraryPicker } from './librarypicker'
+import { PutBackDialog, cameFrom, usePutBack } from './putbackdialog'
 import { Tours, showTours } from './practice/list'
 import { practising } from './practice/boundary'
 
@@ -129,6 +130,8 @@ function Details() {
       </> : <h2>{picked.length} selected</h2>}
       {n?.type === 'project' && flowing && row.length > 1 && <><h3>Place among the projects</h3><div className="row">
         <button data-do="earlier" disabled={place === 0} onClick={() => S.reorder(n.id, row[place - 1])}>{across ? 'Move left' : 'Move up'}</button><button data-do="later" disabled={place === row.length - 1} onClick={() => S.reorder(n.id, row[place + 2])}>{across ? 'Move right' : 'Move down'}</button></div></>}
+      {n?.type === 'project' && <><h3>Undo what changed in it</h3><button data-do="put-back-ask" onClick={() => usePutBack.setState({ ask: { project: n.id } })}>Put it back to how it was…</button></>}
+      {n?.type === 'part' && cameFrom(nodes, n) && <button data-do="bring-back" onClick={() => usePutBack.setState({ ask: { project: cameFrom(nodes, n)!.id, node: n.id } })}>Bring it back to {n.data.from}…</button>}
       {n?.type === 'project' && row.length > 1 && <><h3>Work on it apart</h3><button data-do="own-board" onClick={() => void ownBoard(n).catch(oops)}>Copy to a board of its own</button></>}
       {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
       {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
@@ -504,6 +507,7 @@ export function App() {
       <UpdateDialog />
       <Held />
       <Picking />
+      <PutBackDialog />
       <Menu zoomTo={zoomTo} fit={() => void fit()} ownBoard={(n) => void ownBoard(n).catch(oops)} paste={copied ? () => pasteText(copied) : undefined} />
       <ClaudeCursor />
     </div>

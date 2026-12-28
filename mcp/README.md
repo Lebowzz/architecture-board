@@ -58,6 +58,7 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | `list_files` | Lists the boards of this folder, and the names of the others |
 | `use_boards` | Chooses which boards this folder, or only this session, works with |
 | `new_file` | Makes a new board for this folder |
+| `put_back_project` | Puts one project back to how it was, and leaves the others |
 | `save_version`, `list_versions`, `restore_version` | Save the board and go back to an earlier version |
 
 ## Privacy

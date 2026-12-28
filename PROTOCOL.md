@@ -62,6 +62,7 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 | `fill_example` | (only on an empty board) | `{}` |
 | `save_version` | `label` | `{ id }` |
 | `list_versions` | | `{ versions:[{id,time,label,kind,by}] }` (`kind`: `auto`, `named`, `safety`) |
+| `put_back_project` | `project`, `version?`, `everything?`, `take_out?` | without `version`: `{ choices }`; otherwise `{ project, brought_back }` |
 | `restore_version` | `id` | `{ restored }` (the current state is kept as a version first) |
 
 ## Details

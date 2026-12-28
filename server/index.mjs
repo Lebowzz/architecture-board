@@ -88,7 +88,7 @@ async function api(req, parts) {
   }
   if (sub === 'versions') {
     if (!id && m === 'GET') return { versions: await files.versions(name) }
-    if (!id && m === 'POST') { const b = await body(req); return files.addVersion(name, b.label, b.by) }
+    if (!id && m === 'POST') { const b = await body(req); return files.addVersion(name, b.label, b.by, b.board) }
     if (id && !act && m === 'GET') return files.version(name, id)
     if (act === 'restore' && m === 'POST') { const b = await body(req); const r = await files.restore(name, id, b.by); tell(req, name); return r }
   }

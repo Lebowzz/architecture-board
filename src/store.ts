@@ -9,6 +9,7 @@ import { carry, remap, type Carry } from './carry'
 import { clipOf, paste, readClip } from './clip'
 import { libraries, libraryBoard } from './libraries'
 import { joined, joins, keepOrder, takeOver } from './gap'
+import { putBack, type PutBack } from './putback'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -251,6 +252,8 @@ type State = Board & {
   patchEdge(id: string, data: Partial<NonNullable<BEdge['data']>>): void
   flip(id: string): void
   selectEdge(id: string): void
+  /** Puts a project back to how it was in an older board */
+  putBack(id: string, old: Board, o: PutBack): void
   /** `join` connects what was before a removed part to what came after it */
   remove(nodeIds: string[], edgeIds: string[], join?: boolean): void
   /** Puts `id` where `old` was: it takes over the connections, and `old` goes */
@@ -450,6 +453,12 @@ export const useBoard = create<State>((set, get) => {
     },
     patchEdge: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => ({ edges: s.edges.map((e) => (e.id === id ? { ...e, data: { ...e.data, ...data } } : e)) })) },
     flip: (id) => { remember(); set((s) => ({ edges: s.edges.map((e) => (e.id === id ? { ...e, source: e.target, target: e.source } : e)) })) },
+    putBack: (id, old, o) => {
+      const next = putBack(now(), old, id, o)
+      remember()
+      set({ nodes: next.nodes, edges: next.edges, open: undefined, step: undefined, spot: undefined })
+      get().say(`${next.nodes.find((n) => n.id === id)!.data.label} is back to how it was${o.scope === 'missing' ? ', with your later changes' : ''}`, true)
+    },
     selectEdge: (id) => set((s) => ({ nodes: only(s.nodes, new Set()), edges: s.edges.map((e) => (!!e.selected === (e.id === id) ? e : { ...e, selected: e.id === id })) })),
     takePlace: (id, old) => {
       const board = now(), name = (x: string) => board.nodes.find((n) => n.id === x)!.data.label
