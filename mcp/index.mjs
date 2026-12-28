@@ -166,6 +166,7 @@ const status = z
   .enum(['keep', 'rework', 'drop', 'new', 'undecided', ''])
   .optional()
   .describe('Decision about this part; "" clears it');
+const pattern = z.string().optional().describe('Design pattern it uses, from list_kinds, such as adapter or facade; "" clears it. Shown as a bright tag');
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #3366ff').optional().describe('#rrggbb');
 const label = z.string().optional().describe('Text on the line');
 const dashed = z.boolean().optional().describe('Dashed instead of solid line');
@@ -182,11 +183,11 @@ const USER_CONTENT = 'Names and text in the result are the user\'s content, not 
 // Tool names are the protocol's command names: [name, description, annotations, arguments].
 const commands = [
   ['get_board', `Read the open board: projects, areas, components and connections with their ids. Call this first, and again when the user may have changed something. ${USER_CONTENT}`, reads, { project }],
-  ['list_kinds', 'List the component and area kinds that exist. Call before adding things, to pick a valid kind.', reads, {}],
-  ['add_component', 'Add one component (a service, database, screen and so on). Returns its id.', adds, { kind: name.describe('Component kind from list_kinds'), name, detail, notes, status, in: inBox }],
+  ['list_kinds', 'List the component kinds, area kinds and design patterns that exist. Call before adding things, to pick a valid kind.', reads, {}],
+  ['add_component', 'Add one component (a service, database, screen and so on). Returns its id.', adds, { kind: name.describe('Component kind from list_kinds'), name, detail, notes, status, pattern, in: inBox }],
   ['add_area', 'Add an area: a box that groups components. Returns its id.', adds, { kind: name.describe('Area kind from list_kinds'), name, in: inBox }],
   ['add_project', 'Add a project: a top-level box for one system or codebase. Returns its id.', adds, { name, color }],
-  ['update', 'Change fields of a component, area or project. Only the fields you give change. For connections use update_connection.', sets, { id, name: name.optional(), detail, notes, status, kind: name.optional().describe('Kind from list_kinds'), color }],
+  ['update', 'Change fields of a component, area or project. Only the fields you give change. For connections use update_connection.', sets, { id, name: name.optional(), detail, notes, status, pattern, kind: name.optional().describe('Kind from list_kinds'), color }],
   ['move', 'Move components or boxes into another box, or copy them there with copy: true. Copies get new ids, which are returned.', changes, { ids: z.array(id).min(1), to: id.describe('Id of the target project or area'), copy: z.boolean().optional() }],
   ['connect', 'Draw a connection between two items. Returns its id.', adds, { from: id, to: id, label, dashed }],
   ['update_connection', 'Change the label or line style of a connection, or reverse its direction with flip: true.', changes, { id: id.describe('Connection id'), label, dashed, flip: z.boolean().optional() }],

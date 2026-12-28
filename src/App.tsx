@@ -8,6 +8,7 @@ import { ClaudeCursor, fit, listen, stage } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
 import { shown } from './flow'
+import { PatternIcon, patternOf, patterns } from './patterns'
 
 const nodeTypes = { part: Part, area: Box, project: Box }, edgeTypes = { link: Link }
 const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'That did not work.')
@@ -77,6 +78,10 @@ function Details() {
           </select></>}
         {n.type === 'project' && <fieldset><legend>Color</legend><div className="swatches">{colors.map((c) => <button key={c} aria-label={`Color ${c}`} aria-pressed={n.data.color === c} style={{ background: c }} onClick={() => S.patch(n.id, { color: c })} />)}</div></fieldset>}
         {n.type === 'part' && <fieldset><legend>What happens to it</legend><div className="chips">{statuses.map((s) => <button key={s.id} className={`s-${s.id}`} aria-pressed={n.data.status === s.id} onClick={() => S.patch(n.id, { status: n.data.status === s.id ? undefined : (s.id as Status) })}>{s.name}</button>)}</div></fieldset>}
+        {n.type === 'part' && <><label htmlFor="d-pattern">Design pattern</label>
+          <select id="d-pattern" value={n.data.pattern ?? ''} onChange={(e) => S.patch(n.id, { pattern: e.target.value || undefined })}>
+            <option value="">None</option>{patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>{n.data.pattern && <p className="hintline">{patternOf(n.data.pattern)!.hint}</p>}</>}
         <label htmlFor="d-notes">Notes</label><textarea id="d-notes" rows={4} value={n.data.notes ?? ''} onChange={(e) => S.patch(n.id, { notes: e.target.value })} />
         {steps('Comes before', before, 'source')}{steps('Comes after', after, 'target')}
       </> : <h2>{picked.length} selected</h2>}
@@ -171,6 +176,20 @@ function Find() {
   )
 }
 
+/** The patterns on this board. Choosing one lights up the parts that use it. */
+function PatternBar() {
+  const nodes = useBoard((s) => s.nodes), spot = useBoard((s) => s.spot), S = useBoard.getState()
+  const used = patterns.map((p) => ({ ...p, n: nodes.filter((n) => n.data.pattern === p.id).length })).filter((p) => p.n)
+  if (!used.length) return null
+  return (
+    <div className="patternbar" role="group" aria-label="Design patterns">
+      <b>Patterns</b>
+      {used.map((p) => <button key={p.id} data-pattern={p.id} aria-pressed={spot === p.id} title={p.hint} onClick={() => S.setSpot(spot === p.id ? undefined : p.id)}><PatternIcon id={p.id} />{p.name}<small>{p.n}</small></button>)}
+      {spot && <span>{patternOf(spot)?.hint}</span>}
+    </div>
+  )
+}
+
 export function App() {
   const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), board = useMemo(() => shown({ nodes, edges, view }), [nodes, edges, view])
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
@@ -195,7 +214,7 @@ export function App() {
       else if (cmd && k === 'd') { e.preventDefault(); B.duplicate(ids) }
       else if (cmd && k === 'a') { e.preventDefault(); B.select(B.nodes.filter((n) => n.type === 'part').map((n) => n.id)) }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); B.remove(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
-      else if (e.key === 'Escape') B.select([])
+      else if (e.key === 'Escape') B.setSpot()
     }
     addEventListener('keydown', key); addEventListener('keyup', key)
     return () => { removeEventListener('keydown', key); removeEventListener('keyup', key) }
@@ -231,6 +250,7 @@ export function App() {
         <button className="icon" data-do="redo" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length || readOnly} onClick={S.redo}><svg viewBox="0 0 20 20"><path d="M13 4l4 4-4 4M17 8H8a5 5 0 0 0 0 9h4" /></svg></button>
         <button data-do="versions" aria-pressed={history} onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(!history); void disk.loadVersions().catch(oops) }}>Versions</button>
       </header>
+      <PatternBar />
       <div className="body">
         {shelf && !readOnly && <Library />}
         <main className={`stage ${view} ${far ? 'far' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(shown().nodes, p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}

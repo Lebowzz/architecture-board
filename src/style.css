@@ -66,9 +66,16 @@ fieldset { margin-top: 14px } .mode { margin: 0 }
 .s-keep { --s: #0b7a53 } .s-rework { --s: #1f5fc4 } .s-drop { --s: #b3171f } .s-new { --s: #7a35c9 } .s-undecided { --s: #7c5a00 }
 .status, .from { position: absolute; font-size: 12px; line-height: 1; font-weight: 700; color: #fff; padding: 4px 7px; border-radius: 6px; white-space: nowrap } .status { top: -9px; right: 4px; background: var(--s) } .from { bottom: -10px; left: 4px }
 .part .react-flow__handle { width: 13px; height: 13px; background: #fff; border: 3px solid #2f7bff; opacity: 0; transition: opacity .1s } .part:hover .react-flow__handle, .part.on .react-flow__handle, .connecting .react-flow__handle { opacity: 1 }
+/* Design patterns: one loud color, used for nothing else */
+.pattern, .patternbar button { --pat: #c8f04b }
+.pattern { position: absolute; top: calc(100% - 7px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; background: var(--pat); color: #14191c; border: 2px solid #14191c; border-radius: 7px; padding: 2px 7px 2px 5px; font-size: 12.5px; line-height: 1.1; font-weight: 700; white-space: nowrap }
+.patterned::before { content: ''; position: absolute; inset: -5px; border: 3px solid light-dark(#6f9400, #c8f04b); border-radius: 14px } .patterned .place { top: calc(100% + 17px) } .part.dropped .pattern { opacity: .7 }
+.paticon { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round } .far:not(.shooting) .pattern { font-size: 19px } .far:not(.shooting) .pattern .paticon { width: 20px; height: 20px }
+.patternbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 14px; background: var(--panel); border-bottom: 1px solid var(--rule) } .patternbar b { margin-right: 4px } .patternbar button { display: flex; align-items: center; gap: 6px; padding: 4px 9px; font-size: 14px } .patternbar button small { font-weight: 700 } .patternbar button[aria-pressed=true] { background: var(--pat); color: #14191c } .patternbar [aria-pressed=true] small { color: inherit } .patternbar span, .hintline { font-size: 14px; color: var(--quiet) } .hintline { margin-top: 6px }
+
 /* Flow view */
 .first, .place { position: absolute; font-size: 12px; line-height: 1 } .first { top: -9px; left: 4px; background: var(--go); color: var(--on-go); font-weight: 700; padding: 4px 7px; border-radius: 6px }
-.place { top: calc(100% + 5px); left: -8px; right: -8px; text-align: center; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2 } .flow .from { bottom: -36px } .far:not(.shooting) .place { display: none }
+.place { top: calc(100% + 5px); left: -8px; right: -8px; text-align: center; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2 } .flow .from { bottom: -40px } .flow .patterned .from { bottom: -52px } .far:not(.shooting) .place { display: none }
 .flow .link { opacity: .85 } .flow .link.dim { opacity: .1 } .flow .boxhead { cursor: default }
 
 .react-flow__node.dragging .part { filter: drop-shadow(0 10px 12px #0005) }

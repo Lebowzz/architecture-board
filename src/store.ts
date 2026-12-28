@@ -1,6 +1,7 @@
 import { create } from 'zustand'
-import type { Edge, Node, OnEdgesChange, OnNodesChange, XYPosition } from '@xyflow/react'
+import { Position, type Edge, type Node, type OnEdgesChange, type OnNodesChange, type XYPosition } from '@xyflow/react'
 import { H, W, areas, kindOf } from './kinds'
+import { patternOf } from './patterns'
 import type { Route } from './flow'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
@@ -10,6 +11,8 @@ export const statuses: { id: Status; name: string }[] = [
 ]
 export type Data = {
   kind: string; label: string; detail?: string; notes?: string; status?: Status; color?: string
+  /** Design pattern, one of patterns.tsx */
+  pattern?: string
   /** The project a component came from, once it has left it */
   from?: string; fromColor?: string
   /** Only in the Flow view, never saved: the area it is in, and whether nothing comes before it */
@@ -55,10 +58,12 @@ function sorted(nodes: BNode[]): BNode[] {
   return out
 }
 const z = (type?: string) => (type === 'part' ? 20 : type === 'area' ? 1 : 0)
+/** Where links attach. Known up front, because a window behind others does not measure, and would draw no links. */
+const handles = [[Position.Top, W / 2, 0], [Position.Right, W, H / 2], [Position.Bottom, W / 2, H], [Position.Left, 0, H / 2]].map(([p, x, y]) => ({ id: p as string, type: 'source' as const, position: p as Position, x: x as number, y: y as number, width: 1, height: 1 }))
 export const make = (type: 'part' | 'area' | 'project', data: Data, position: XYPosition, extra: Partial<BNode> = {}): BNode => ({
   id: uid(), type, data, position, zIndex: z(type),
   width: type === 'part' ? W : type === 'area' ? 400 : 860, height: type === 'part' ? H : type === 'area' ? 240 : 640,
-  ...(type === 'part' ? {} : { style: { pointerEvents: 'none' as const }, dragHandle: '.boxhead' }), ...extra,
+  ...(type === 'part' ? { handles } : { style: { pointerEvents: 'none' as const }, dragHandle: '.boxhead' }), ...extra,
 })
 
 /** The innermost box under a point. */
@@ -149,7 +154,7 @@ export function parseBoard(text: string): Board {
     const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined)
     const node = make(n.type, {
       kind, label: str(d.label) ?? 'Untitled', detail: str(d.detail), notes: str(d.notes), from: str(d.from), fromColor: hex(d.fromColor),
-      color: hex(d.color) ?? (n.type === 'project' ? colors[0] : undefined), status: statuses.find((s) => s.id === d.status)?.id,
+      color: hex(d.color) ?? (n.type === 'project' ? colors[0] : undefined), status: statuses.find((s) => s.id === d.status)?.id, pattern: n.type === 'part' ? patternOf(d.pattern)?.id : undefined,
     }, { x: num(n.position?.x, 0), y: num(n.position?.y, 0) }, { id: n.id, parentId: str(n.parentId) })
     if (n.type !== 'part') { node.width = num(n.width, node.width!); node.height = num(n.height, node.height!) }
     return node
@@ -175,6 +180,9 @@ const savedView = (): View => { try { return localStorage.getItem('view') === 'b
 type State = Board & {
   view: View
   setView(v: View): void
+  /** The pattern being pointed out */
+  spot?: string
+  setSpot(id?: string): void
   past: Board[]; future: Board[]; mode: 'move' | 'copy'; dropOn?: string; toast?: { text: string; undo?: boolean; n: number }; readOnly?: boolean; by: 'You' | 'Claude'
   onNodesChange: OnNodesChange<BNode>
   onEdgesChange: OnEdgesChange<BEdge>
@@ -212,6 +220,7 @@ export const useBoard = create<State>((set, get) => {
   const only = (nodes: BNode[], ids: Set<string>) => nodes.map((n) => (!!n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) }))
   return {
     nodes: [], edges: [], past: [], future: [], mode: 'move', by: 'You', view: savedView(),
+    setSpot: (spot) => { get().select([]); set({ spot }) },
     setView: (view) => { try { localStorage.setItem('view', view) } catch { /* fine */ } set({ view, dropOn: undefined }) },
     onNodesChange: (c) => set((s) => ({ nodes: c.applyTo(s.nodes) })),
     onEdgesChange: (c) => set((s) => ({ edges: c.applyTo(s.edges) })),
@@ -329,7 +338,7 @@ export const useBoard = create<State>((set, get) => {
       for (const p of new Set(chosen.map((n) => n.parentId))) nodes = grow(nodes, p)
       set({ nodes: sorted(nodes), edges: [...board.edges, ...c.edges] })
     },
-    show: (b) => { lastPatch = ''; set({ ...b, past: [], future: [], toast: undefined }) },
+    show: (b) => { lastPatch = ''; set({ ...b, past: [], future: [], toast: undefined, spot: undefined }) },
     replace: (b, text) => { remember(); set({ ...b }); get().say(text, true) },
   }
 })

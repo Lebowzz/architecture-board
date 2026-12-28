@@ -9,7 +9,7 @@ export type Route = { d: string; x: number; y: number; tx: number; ty: number; b
 type P = { x: number; y: number }
 type Lane = { w: number; h: number; at: Map<string, P>; routes: Map<string, Route> }
 
-const SIDE = 44, TOP = 34, UNDER = 40, GAP = 190, ROW = 5
+const SIDE = 44, TOP = 34, UNDER = 60, GAP = 190, ROW = 5
 
 /** Links that would lead back to an earlier step, like a reply. Dashed links give way first. */
 function backLinks(edges: BEdge[]): Set<string> {

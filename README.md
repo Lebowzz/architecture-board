@@ -30,6 +30,8 @@ To update: `git pull`, then `npm ci`. Your boards are not touched.
 | Connect two components | Point at one, then drag from a blue dot to the other |
 | See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright |
 | Edit, mark as Keep, Rework, Drop or New | Click it and use the panel on the right |
+| Mark a design pattern, such as Adapter | Click the component and choose it under Design pattern |
+| See where a pattern is used | Click it in the Patterns bar at the top |
 | Select several | Shift and drag, or Ctrl and click |
 | Remove | Delete key |
 | Undo, redo, duplicate | Ctrl+Z, Ctrl+Y, Ctrl+D |

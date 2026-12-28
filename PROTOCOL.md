@@ -30,12 +30,12 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 
 | cmd | args | result |
 |---|---|---|
-| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color}], areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,status,in,project,from}], connections:[{id,from,to,label,dashed}] }` |
-| `list_kinds` | | `{ components:[{kind,name,category,hint}], areas:[{kind,name,hint}] }` |
-| `add_component` | `kind, name, detail?, notes?, status?, in?` (box id) | `{ id }` |
+| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color}], areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,status,pattern,in,project,from}], connections:[{id,from,to,label,dashed}] }` |
+| `list_kinds` | | `{ components:[{kind,name,category,hint}], areas:[{kind,name,hint}], patterns:[{pattern,name,hint}] }` |
+| `add_component` | `kind, name, detail?, notes?, status?, pattern?, in?` (box id) | `{ id }` |
 | `add_area` | `kind, name, in?` | `{ id }` |
 | `add_project` | `name, color?` (`#rrggbb`) | `{ id }` |
-| `update` | `id, name?, detail?, notes?, status?, kind?, color?` | `{ id }` |
+| `update` | `id, name?, detail?, notes?, status?, pattern?, kind?, color?` | `{ id }` |
 | `move` | `ids[], to` (box id), `copy?` | `{ ids[] }` (new ids when copied) |
 | `connect` | `from, to, label?, dashed?` | `{ id }` |
 | `update_connection` | `id, label?, dashed?, flip?` | `{ id }` |

@@ -1,7 +1,10 @@
 import { layout } from './layout'
 
+const tags: Record<string, string> = { s7: 'scheduled', n3: 'gateway', n4: 'facade' }
+const tagged = (b: ReturnType<typeof layout>) => ({ ...b, nodes: b.nodes.map((n) => (tags[n.id] ? { ...n, data: { ...n.data, pattern: tags[n.id] } } : n)) })
+
 /** A made-up online shop, to show what a board looks like. */
-export const example = () => layout([
+export const example = () => tagged(layout([
   {
     id: 'shop', label: 'Shop today', color: '#2456d6',
     bands: [
@@ -26,4 +29,4 @@ export const example = () => layout([
     ],
     links: [['n1', 'n2', 'asks'], ['n2', 'n3'], ['n3', 'n4'], ['n2', 'n7', 'thinks with'], ['n4', 'n8'], ['n4', 'n5'], ['n5', 'n6'], ['n5', 'n9']],
   },
-], 3)
+], 3))

@@ -1,6 +1,7 @@
 import { Fragment, memo, type CSSProperties } from 'react'
 import { EdgeLabelRenderer, Handle, NodeResizer, Position, getBezierPath, useInternalNode, useViewportStore, type EdgeProps, type NodeProps } from '@xyflow/react'
 import { AreaIcon, H, Shape, W, kindOf } from './kinds'
+import { PatternIcon, patternOf } from './patterns'
 import { trail } from './flow'
 import { statuses, useBoard, type BEdge, type BNode } from './store'
 
@@ -11,6 +12,10 @@ const Breakable = ({ text }: { text: string }) => text.split(/(?<=[_/.])/).map((
 export function useDim(id: string, edge = false) {
   return useBoard((s) => {
     const parts = s.nodes.filter((n) => n.selected && n.type === 'part'), link = s.edges.find((e) => e.selected)
+    if (!parts.length && !link && s.spot) {
+      const has = (n: string) => s.nodes.some((m) => m.id === n && m.data.pattern === s.spot), e = edge && s.edges.find((x) => x.id === id)
+      return e ? !has(e.source) && !has(e.target) : !has(id)
+    }
     if (parts.length !== 1 && !link) return false
     if (link && !parts.length) return edge ? link.id !== id : link.source !== id && link.target !== id
     const me = parts[0]?.id
@@ -21,14 +26,15 @@ export function useDim(id: string, edge = false) {
 }
 
 export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
-  const kind = kindOf(data.kind), dim = useDim(id), [t, r, b, l] = kind.pad
+  const kind = kindOf(data.kind), dim = useDim(id), pattern = patternOf(data.pattern), [t, r, b, l] = kind.pad
   const word = Math.max(...data.label.split(/[\s_/.-]+/).map((w) => w.length), 1), room = (W - l - r) / (word * 0.6)
   const style = { padding: `${t}px ${r}px ${b}px ${l}px`, textAlign: kind.align ?? 'center', '--near': `${Math.min(15, Math.max(10, room))}px`, '--far': `${Math.min(21, Math.max(12, room))}px` } as CSSProperties
   return (
-    <div className={`part c-${kind.cat} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data.status === 'drop' ? 'dropped' : ''}`} title={data.notes || undefined}>
+    <div className={`part c-${kind.cat} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data.status === 'drop' ? 'dropped' : ''} ${pattern ? 'patterned' : ''}`} title={data.notes || undefined}>
       <Shape kind={kind} />
       <div className="words" style={style}><b><Breakable text={data.label} /></b>{data.detail && <small>{data.detail}</small>}</div>
       {data.status && <span className={`status s-${data.status}`}>{statuses.find((s) => s.id === data.status)!.name}</span>}
+      {pattern && <span className="pattern" title={pattern.hint}><PatternIcon id={pattern.id} />{pattern.name}</span>}
       {data.first && <span className="first">Start</span>}
       {data.place && <span className="place">{data.place}</span>}
       {data.from && <span className="from" style={{ background: data.fromColor }}>from {data.from}</span>}

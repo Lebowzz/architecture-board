@@ -68,6 +68,20 @@ const tests = {
     await page.locator('[data-view="boxes"]').click(); await page.locator('.react-flow__node-area').first().waitFor(); await page.waitForTimeout(700); await saved(page)
     assert.deepEqual(places(await disk()), before)
   }, 'flow'),
+  'design patterns: tag, save, point out': () => world(async ({ page, disk }) => {
+    await page.locator('.react-flow__node[data-id="s4"]').click(); await page.locator('#d-pattern').selectOption('adapter')
+    await page.locator('.react-flow__node[data-id="s4"] .pattern', { hasText: 'Adapter' }).waitFor(); await saved(page)
+    assert.equal((await disk()).board.nodes.find((n) => n.id === 's4').data.pattern, 'adapter')
+    await page.reload(); await page.locator('[data-pattern="adapter"]').click(); await page.waitForTimeout(250)
+    assert.deepEqual(await page.locator('.part:not(.dim)').evaluateAll((l) => l.map((x) => x.closest('.react-flow__node').dataset.id)), ['s4'])
+    await page.keyboard.press('Escape'); await page.waitForTimeout(100); assert.equal(await page.locator('.part.dim').count(), 0)
+  }, 'flow'),
+  'links are drawn in a window that is hidden behind others': () => world(async ({ page, disk }) => {
+    // Such a window gets no resize events.
+    await page.addInitScript(() => { window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } })
+    await page.reload(); await page.locator('.part').first().waitFor({ state: 'attached' }); await page.waitForTimeout(700)
+    assert.equal(await page.locator('path.link').count(), (await disk()).board.edges.length)
+  }, 'flow'),
   'add from the library, edit, connect, remove, reload': () => world(async ({ page, disk }) => {
     await page.getByRole('button', { name: 'Shop next' }).first().click(); await page.waitForTimeout(700)
     const a = await areaSpot(page, 'Storage'), all = await page.locator('.react-flow__node-area', { hasText: 'Storage' }).all()
@@ -131,11 +145,11 @@ const tests = {
     try {
       const b = await call('get_board'), next = b.projects.find((p) => p.name === 'Shop next'), db = b.components.find((x) => x.name === 'Shop database'), area = b.areas.find((x) => x.in === next.id)
       await call('say', { text: 'Adding a cache in front of the orders.' }); await page.locator('.bubble').waitFor()
-      const { id } = await call('add_component', { kind: 'cache', name: 'Order cache', status: 'new', in: area.id })
+      const { id } = await call('add_component', { kind: 'cache', name: 'Order cache', status: 'new', pattern: 'cache', in: area.id })
       assert.ok(await page.locator('.cursor .tag').isVisible(), 'the cursor shows')
       if (existsSync(path.join(root, 'tests/shots'))) await page.screenshot({ path: path.join(root, 'tests/shots/claude.png') })
       const moved = await call('move', { ids: [db.id], to: next.id, copy: true }); await call('connect', { from: id, to: moved.ids[0], label: 'reads' })
-      await saved(page); let f = await disk(); assert.equal(find(f, 'Order cache')[0].data.status, 'new'); assert.equal(find(f, 'Shop database').length, 2); assert.ok(f.board.edges.some((e) => e.data.label === 'reads'))
+      await saved(page); let f = await disk(); assert.equal(find(f, 'Order cache')[0].data.status, 'new'); assert.equal(find(f, 'Order cache')[0].data.pattern, 'cache'); assert.equal(find(f, 'Shop database').length, 2); assert.ok(f.board.edges.some((e) => e.data.label === 'reads'))
       await assert.rejects(call('connect', { from: id, to: 'nope' }), /no.*id|nothing on the board/i)
       const pic = await call('screenshot'); const img = pic.content.find((x) => x.type === 'image'); assert.ok(img.data.length > 20000)
       if (existsSync(path.join(root, 'tests/shots'))) await writeFile(path.join(root, 'tests/shots/mcp-picture.png'), Buffer.from(img.data, 'base64'))

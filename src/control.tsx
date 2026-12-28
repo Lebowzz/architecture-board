@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { ReactFlowInstance } from '@xyflow/react'
 import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
 import { abs, boxAt, freeSpot, isBox, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data } from './store'
+import { patternOf, patterns } from './patterns'
 import { shown } from './flow'
 import { useDisk, windowId } from './disk'
 import { example } from './example'
@@ -67,6 +68,7 @@ function details(a: any): Partial<Data> {
   if (a.detail !== undefined) d.detail = text(a.detail, 'detail', 300)
   if (a.notes !== undefined) d.notes = text(a.notes, 'notes')
   if (a.status !== undefined) { if (a.status !== '' && !statuses.some((s) => s.id === a.status)) throw new Refuse('status must be keep, rework, drop, new, undecided or empty.'); d.status = a.status || undefined }
+  if (a.pattern !== undefined) { if (a.pattern !== '' && !patternOf(a.pattern)) throw new Refuse(`pattern must be empty or one of: ${patterns.map((p) => p.id).join(', ')}.`); d.pattern = a.pattern || undefined }
   return d
 }
 
@@ -102,13 +104,14 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
       file: useDisk.getState().name,
       projects: some.filter((n) => n.type === 'project').map((n) => ({ id: n.id, name: n.data.label, color: n.data.color })),
       areas: some.filter((n) => n.type === 'area').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, in: n.parentId })),
-      components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, status: n.data.status, in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
+      components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, status: n.data.status, pattern: n.data.pattern, in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
       connections: edges.filter((e) => ids.has(e.source) || ids.has(e.target)).map((e) => ({ id: e.id, from: e.source, to: e.target, label: e.data?.label, dashed: !!e.data?.dashed })),
     }
   },
   list_kinds: async () => ({
     components: kinds.map((k) => ({ kind: k.id, name: k.name, category: categories.find((c) => c.id === k.cat)!.name, hint: k.hint })),
     areas: areas.map((k) => ({ kind: k.id, name: k.name, hint: k.hint })),
+    patterns: patterns.map((p) => ({ pattern: p.id, name: p.name, hint: p.hint })),
   }),
   add_component: (a) => add(a, false),
   add_area: (a) => add(a, true),
@@ -123,6 +126,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     const n = node(a.id), d = details(a)
     if (a.kind !== undefined) { if (n.type === 'project') throw new Refuse('A project has no kind.'); d.kind = kindName(a.kind, n.type === 'area') }
     if (a.color !== undefined) { if (n.type !== 'project') throw new Refuse('Only a project has its own color.'); d.color = color(a.color) }
+    if (d.pattern && n.type !== 'part') throw new Refuse('Only a component can have a pattern.')
     if (!Object.keys(d).length) throw new Refuse('Say what to change.')
     await show([rect(n.id)]); await toNode(n.id); await press()
     useBoard.getState().select([n.id])
