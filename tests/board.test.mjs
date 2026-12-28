@@ -43,6 +43,13 @@ const same = (b) => JSON.stringify(tidy({ nodes: b.nodes, edges: b.edges.map((e)
 /** All pages here share one clipboard, so tests that use it take turns. */
 let turn = Promise.resolve()
 const inTurn = (run) => { const mine = turn.then(run); turn = mine.catch(() => {}); return mine }
+/** A Claude session in a folder that is paired with these boards. It must never open a real window. */
+async function claude(env, name, boards) {
+  const folder = path.join(env.ARCHBOARD_HOME, name), c = new Client({ name: 'test', version: '1' })
+  await c.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'mcp/index.mjs')], env: { ...env, CLAUDE_PROJECT_DIR: folder, ARCHBOARD_LAUNCH: JSON.stringify([process.execPath, '-e', 'process.exit(1)']) } }))
+  if (boards) await c.callTool({ name: 'use_boards', arguments: { names: boards } })
+  return c
+}
 const areaSpot = async (page, name) => { const b = await page.locator('.react-flow__node-area', { hasText: name }).first().boundingBox(); return b }
 
 const tests = {
@@ -133,13 +140,54 @@ const tests = {
     await page.locator('[data-do="files"]').click(); await page.getByRole('button', { name: 'New board' }).click()
     await page.locator('#ask').fill('../bad'); await page.getByRole('button', { name: 'OK' }).click(); await page.locator('.bad').waitFor()
     await page.locator('#ask').fill('Mine'); await page.getByRole('button', { name: 'OK' }).click()
-    await page.waitForFunction(() => document.title === 'Architecture board' && document.querySelector('[data-do="files"]').textContent === 'Mine' && document.querySelectorAll('.react-flow__node-project').length === 1); await saved(page)
+    await page.waitForFunction(() => document.title === 'Mine – Architecture board' && document.querySelector('[data-do="files"]').textContent === 'Mine' && document.querySelectorAll('.react-flow__node-project').length === 1); await saved(page)
     assert.equal((await disk('Mine')).board.nodes.length, 1); assert.ok((await disk()).board.nodes.length > 10, 'the other board is untouched')
     const two = await page.context().newPage(); await two.goto(`${url}/?file=Mine`); await two.locator('.react-flow__node-project').waitFor(); await two.waitForTimeout(500)
     await two.getByRole('button', { name: '+ Project' }).click(); await saved(two)
     await page.waitForFunction(() => document.querySelectorAll('.react-flow__node-project').length === 2, null, { timeout: 5000 }); await two.close()
     page.once('dialog', (d) => d.accept()); await page.locator('[data-do="files"]').click(); await page.getByRole('button', { name: 'Delete' }).click()
     await page.waitForFunction(() => document.querySelector('[data-do="files"]').textContent === 'Example'); assert.equal((await readdir(path.join(home, '.trash'))).length, 1)
+  }),
+  'each Claude folder keeps to its own board': () => world(async ({ page, url, env, home, disk }) => {
+    const post = (p, method, b) => page.evaluate(([p, method, b]) => fetch('/api/' + p, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()), [p, method, b])
+    await post('files', 'POST', { name: 'Bank', board: { nodes: [], edges: [] } })
+    const two = await page.context().newPage(); await two.goto(`${url}/?file=Bank`); await two.waitForFunction(() => document.title.startsWith('Bank')); await two.waitForTimeout(400)
+    const [a, b, none] = await Promise.all([claude(env, 'shop', ['Example']), claude(env, 'bank', ['Bank']), claude(env, 'other')])
+    const call = async (c, name, args = {}) => { const r = await c.callTool({ name, arguments: args }), t = r.content[0].text; if (r.isError) throw new Error(t); return JSON.parse(t) }
+    try {
+      await assert.rejects(call(none, 'add_project', { name: 'Lost' }), /no board yet/)
+      // Both at once, while the person has the other window in front.
+      await two.bringToFront(); await two.mouse.click(700, 500)
+      await Promise.all([call(a, 'add_project', { name: 'From shop' }), call(b, 'add_project', { name: 'From bank' }), call(a, 'add_project', { name: 'From shop 2' })]); await saved(page); await saved(two)
+      const names = async (n) => (await disk(n)).board.nodes.filter((x) => x.type === 'project').map((x) => x.data.label)
+      assert.deepEqual(await names('Bank'), ['From bank']); assert.deepEqual((await names('Example')).filter((n) => n !== 'From bank').length, 4); assert.ok(!(await names('Example')).includes('From bank'))
+      await assert.rejects(call(a, 'get_board', { board: 'Bank' }), /does not work with/)
+      // An old session that does not say which board it means is refused, not guessed.
+      const { token } = JSON.parse(await readFile(path.join(home, '.server.json'), 'utf8')), old = new WebSocket(`${url.replace('http', 'ws')}/ws?role=controller&token=${token}`), said = await new Promise((r) => { old.on('open', () => old.send('{"id":"1","cmd":"add_project","args":{"name":"Lost"}}')); old.on('message', (m) => r(JSON.parse(m))) }); old.close(); assert.match(said.error, /Several boards/)
+      // One session for both, on request.
+      await call(b, 'use_boards', { names: ['Bank', 'Example'], only_this_session: true }); assert.equal((await call(b, 'get_board', { board: 'Example' })).file, 'Example'); assert.equal((await call(b, 'get_board', { board: 'Bank' })).projects.length, 1); await assert.rejects(call(b, 'get_board'), /Say which/)
+      // In a window nobody sees it still works, and quickly.
+      await two.evaluate(() => Object.defineProperty(document, 'hidden', { get: () => true })); const t = Date.now(); await call(b, 'add_project', { name: 'Unseen', board: 'Bank' }); assert.ok(Date.now() - t < 2500)
+      // Another name for a board keeps the pair, in every window; the menu shows the folder and can end it.
+      await post('files/Bank', 'PATCH', { name: 'Savings' }); await two.waitForFunction(() => document.title.startsWith('Savings')); await two.getByRole('button', { name: '+ Project' }).click(); await saved(two); assert.equal((await names('Savings')).length, 3)
+      await call(b, 'use_boards', { names: ['Savings'] }); assert.equal((await call(b, 'get_board')).file, 'Savings')
+      await two.locator('[data-do="files"]').click(); await two.locator('.folder', { hasText: 'bank' }).getByRole('button').click(); await two.locator('.folder').waitFor({ state: 'detached' }); await assert.rejects(call(b, 'get_board'), /no board yet/)
+    } finally { await Promise.all([a.close(), b.close(), none.close()]) }
+  }),
+  'boards side by side, and a project on a board of its own': () => world(async ({ page, env, disk }) => {
+    // Copy a project out. The board it was on stays the same.
+    const was = same((await disk()).board); await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop next' }).click()
+    const [own] = await Promise.all([page.context().waitForEvent('page'), page.locator('[data-do="own-board"]').click()]); await own.locator('.part').first().waitFor(); assert.equal(await own.title(), 'Shop next – Architecture board')
+    const f = await disk('Shop next'), old = await disk(); assert.equal(same(old.board), was); assert.equal(f.board.nodes.filter((n) => n.type === 'project').length, 1); assert.equal(f.board.nodes.length, old.board.nodes.filter((n) => projectOf(old, n) === 'Shop next').length); assert.ok(f.board.nodes.some((n) => n.data.stages?.length), 'with its steps'); await own.close()
+    await page.locator('[data-do="files"]').click(); await page.locator('[data-do="beside"]').click(); await page.locator('iframe').nth(1).waitFor()
+    const left = page.frameLocator('iframe').nth(0), right = page.frameLocator('iframe').nth(1); await left.locator('.part').first().waitFor(); await right.locator('.part').first().waitFor(); await page.waitForTimeout(900)
+    assert.equal(await page.title(), 'Example + Shop next – Architecture board'); assert.equal(await left.locator('.react-flow__node-project').count(), 2); assert.equal(await right.locator('.react-flow__node-project').count(), 1)
+    if (process.env.SHOTS) { await right.locator('[data-do="files"]').click(); await page.screenshot({ path: process.env.SHOTS }); await right.locator('[data-do="files"]').click() }
+    // One session for both, each command in the right half.
+    const c = await claude(env, 'both', ['Example', 'Shop next']); try { const r = await c.callTool({ name: 'add_project', arguments: { name: 'Third', board: 'Shop next' } }); assert.ok(!r.isError, r.content[0].text) } finally { await c.close() }
+    assert.equal(await right.locator('.react-flow__node-project').count(), 2); assert.equal(await left.locator('.react-flow__node-project').count(), 2)
+    await page.reload(); await right.locator('.part').first().waitFor(); assert.equal(await right.locator('[data-do="files"]').textContent(), 'Shop next')
+    await right.locator('[data-do="files"]').click(); await right.locator('[data-do="alone"]').click(); await page.locator('[data-do="files"]', { hasText: 'Shop next' }).waitFor(); assert.equal(await page.locator('iframe').count(), 0)
   }),
   'other websites and wrong tokens are kept out': () => world(async ({ url, home }) => {
     const code = async (p, o) => (await fetch(url + p, o)).status
@@ -291,7 +339,7 @@ const tests = {
     await page.waitForTimeout(400); assert.equal(JSON.stringify((await disk()).board), before, 'looking changes nothing')
   }, 'flow'),
   'Claude works on the board through the MCP': () => world(async ({ page, env, disk }) => {
-    const c = new Client({ name: 'test', version: '1' }); await c.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'mcp/index.mjs')], env }))
+    const c = await claude(env, 'shop', ['Example'])
     const call = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }), t = r.content.find((x) => x.type === 'text')?.text; if (r.isError) throw new Error(t); return t && !r.content.some((x) => x.type === 'image') ? JSON.parse(t) : r }
     try {
       const b = await call('get_board'), next = b.projects.find((p) => p.name === 'Shop next'), db = b.components.find((x) => x.name === 'Shop database'), area = b.areas.find((x) => x.in === next.id)

@@ -2,7 +2,7 @@
 // Tests mcp/index.mjs against a fake board server, in a temp folder. Never opens the real app.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,12 +15,16 @@ const SELF = fileURLToPath(import.meta.url);
 
 // Stand-in for the launch command: tells the test it was launched, then exits.
 if (process.argv[2] === '--launch-stub') {
-  const res = await fetch(process.argv[3]).catch(() => null);
+  const res = await fetch(process.argv[3], { method: 'POST', body: JSON.stringify(process.argv.slice(4)) }).catch(() => null);
   process.exit(res?.ok ? 0 : 1);
 }
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const home = mkdtempSync(join(tmpdir(), 'archboard-mcp-test-'));
+const folder = join(home, 'some-project');
+const boardFile = (name) => writeFileSync(join(home, `${name}.board.json`), JSON.stringify({ rev: 1, board: { nodes: [], edges: [] } }));
+const links = () => JSON.parse(readFileSync(join(home, '.folders.json'), 'utf8'));
+for (const n of ['Shop', 'Bank', 'Private']) boardFile(n);
 const tokens = [];
 const listen = (http) => new Promise((resolve) => http.listen(0, '127.0.0.1', () => resolve(http.address().port)));
 
@@ -28,10 +32,11 @@ const listen = (http) => new Promise((resolve) => http.listen(0, '127.0.0.1', ()
 async function startFake({ windows = 1 } = {}) {
   const token = randomUUID();
   tokens.push(token);
-  const fake = { windows, received: [] };
+  const fake = { windows, boards: ['Shop'], received: [], to: [] };
   const http = createServer((req, res) => {
     if (req.url !== '/api/health') return res.writeHead(404).end();
-    res.end(JSON.stringify({ app: 'architecture-board', version: '1.0.0', windows: fake.windows }));
+    const count = fake.windows;
+    res.end(JSON.stringify({ app: 'architecture-board', version: '1.0.0', windows: count, boards: count ? fake.boards : [] }));
   });
   const wss = new WebSocketServer({ noServer: true });
   http.on('upgrade', (req, sock, head) => {
@@ -42,11 +47,12 @@ async function startFake({ windows = 1 } = {}) {
     wss.handleUpgrade(req, sock, head, (ws) => ws.on('message', (data) => answer(ws, JSON.parse(data))));
   });
 
-  function answer(ws, { id, cmd, args }) {
+  function answer(ws, { id, cmd, args, board }) {
     fake.received.push({ cmd, args });
+    fake.to.push(board);
     const ok = (result) => ws.send(JSON.stringify({ id, ok: true, result }));
     const fail = (code, error) => ws.send(JSON.stringify({ id, ok: false, code, error }));
-    if (!fake.windows) return fail('no_window', 'No app window is open.');
+    if (!fake.windows || !fake.boards.includes(board)) return fail('no_window', 'No app window is open.');
     if (cmd === 'add_component') return ok({ id: 'c1' });
     if (cmd === 'screenshot') return ok({ png: PNG, width: 1, height: 1 });
     if (cmd === 'update') return fail('not_found', 'There is nothing with the id "gone".');
@@ -68,8 +74,10 @@ async function startFake({ windows = 1 } = {}) {
 // The stub calls this address; each test decides what a launch does.
 let launches = 0;
 let onLaunch = () => {};
+let launched = []; // the arguments added to the launch command
 const control = createServer(async (req, res) => {
   launches++;
+  launched = JSON.parse(Buffer.concat(await Array.fromAsync(req)).toString() || '[]');
   try {
     await onLaunch();
     res.end();
@@ -85,6 +93,7 @@ const transport = new StdioClientTransport({
   env: {
     ...process.env,
     ARCHBOARD_HOME: home,
+    CLAUDE_PROJECT_DIR: folder,
     ARCHBOARD_LAUNCH: JSON.stringify([process.execPath, SELF, '--launch-stub', `http://127.0.0.1:${controlPort}/`]),
   },
   stderr: 'pipe',
@@ -133,7 +142,7 @@ await test('lists every tool, with annotations', async () => {
   assert.deepEqual(
     tools.map((t) => t.name).sort(),
     ('open_app get_board list_kinds add_component add_area add_project update move new_project_from add_library move_project connect update_connection remove focus set_view get_steps set_steps show_steps say ' +
-      'undo redo screenshot list_files open_file new_file save_version list_versions restore_version').split(' ').sort(),
+      'undo redo screenshot list_files use_boards new_file save_version list_versions restore_version').split(' ').sort(),
   );
   const get = (name) => tools.find((t) => t.name === name);
   assert.equal(get('get_board').annotations.readOnlyHint, true);
@@ -143,12 +152,24 @@ await test('lists every tool, with annotations', async () => {
   assert.match(client.getInstructions(), /get_board/);
 });
 
+await test('a folder without a board does nothing until the user chose one', async () => {
+  const result = await call('get_board');
+  assert.equal(result.isError, true);
+  assert.match(result.text, /no board yet/);
+  assert.match(result.text, /some-project/);
+  assert.equal(fake.received.length, 0);
+  assert.equal((await call('use_boards', { names: ['Nope'] })).isError, true);
+  assert.deepEqual(JSON.parse((await call('use_boards', { names: ['shop'] })).text).boards, ['Shop']);
+  assert.deepEqual(links(), { [folder]: ['Shop'] });
+});
+
 await test('sends a command and returns compact JSON', async () => {
   const args = { kind: 'service', name: 'Orders', status: 'new', in: 'p1' };
   const result = await call('add_component', args);
   assert.ok(!result.isError);
   assert.equal(result.text, '{"id":"c1"}');
   assert.deepEqual(fake.received, [{ cmd: 'add_component', args }]);
+  assert.deepEqual(fake.to, ['Shop']);
 });
 
 await test('refuses bad arguments without sending them', async () => {
@@ -171,7 +192,7 @@ await test('returns a screenshot as an image', async () => {
 });
 
 await test('open_app does not open a second window', async () => {
-  assert.equal((await call('open_app')).text, '{"open":true,"alreadyOpen":true}');
+  assert.equal((await call('open_app')).text, '{"open":true,"alreadyOpen":true,"boards":["Shop"]}');
   assert.equal(launches, 0);
 });
 
@@ -234,6 +255,38 @@ await test('starts the app when only a leftover .server.json is there', async ()
   assert.ok(!(await call('say', { text: 'cold start' })).isError);
   assert.equal(launches, 1);
   assert.equal(fake.received.length, 1);
+});
+
+await test('reaches only its own boards, and says which when there are several', async () => {
+  fake.received.length = 0;
+  fake.to.length = 0;
+  const other = await call('get_board', { board: 'Private' });
+  assert.equal(other.isError, true);
+  assert.match(other.text, /only with "Shop"/);
+  await call('use_boards', { names: ['Shop', 'Bank'], only_this_session: true });
+  assert.deepEqual(links(), { [folder]: ['Shop'] }, 'the folder keeps its board');
+  assert.match((await call('add_project', { name: 'X' })).text, /Say which one with board/);
+  assert.equal(fake.received.length, 0);
+  // Shop is on screen already, so only Bank opens.
+  onLaunch = () => fake.boards.push('Bank');
+  assert.ok(!(await call('get_board', { board: 'bank' })).isError);
+  assert.deepEqual(launched, ['--board=Bank']);
+  assert.ok(!(await call('get_board', { board: 'Shop' })).isError);
+  assert.deepEqual(fake.to, ['Bank', 'Bank', 'Shop']);
+  assert.deepEqual(fake.received.at(-1).args, {});
+  // With neither on screen, both open side by side.
+  fake.boards = ['Private'];
+  onLaunch = () => fake.boards.push('Shop', 'Bank');
+  assert.ok(!(await call('open_app')).isError);
+  assert.deepEqual(launched, ['--board=Shop', '--board=Bank']);
+});
+
+await test('a new board belongs to the folder', async () => {
+  await call('use_boards', { names: ['Shop'] });
+  onLaunch = () => fake.boards.push('Plans');
+  assert.deepEqual(JSON.parse((await call('new_file', { name: 'Plans' })).text), { name: 'Plans', boards: ['Shop', 'Plans'] });
+  assert.deepEqual(links(), { [folder]: ['Shop', 'Plans'] });
+  assert.equal((await call('new_file', { name: 'Private' })).isError, true, 'never replaces a board');
 });
 
 await test('never shows a token', async () => {

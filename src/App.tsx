@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, SelectionMode, useReactFlow, useViewportStore } from '@xyflow/react'
 import { AreaIcon, Shape, areas, categories, kindOf, kinds } from './kinds'
 import { abs, boardText, boxAt, colors, inOrder, isBox, lasso, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
-import { useDisk, type Version } from './disk'
+import { api, useDisk, type Version } from './disk'
+import { framed, go, tab, together } from './panes'
 import { Box, Link, Part, Steps } from './canvas'
 import { ClaudeCursor, fit, listen, stage } from './control'
 import { download, picture } from './picture'
@@ -10,13 +11,25 @@ import { example } from './example'
 import { UpdateButton, UpdateDialog, UpdateNotice, look, useUpdates } from './updates'
 import { graph, levelOf, opened, shown } from './flow'
 import { following } from './carry'
-import { CLIP } from './clip'
+import { CLIP, clipOf, paste, readClip } from './clip'
 import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
 import { LibraryPicker } from './librarypicker'
 
 const nodeTypes = { part: Part, area: Box, project: Box, steps: Steps }, edgeTypes = { link: Link }
 const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'That did not work.')
+
+const freeName = (n: string) => { const { files } = useDisk.getState(); let out = n; for (let i = 2; files.some((f) => f.name.toLowerCase() === out.toLowerCase()); i++) out = `${n} ${i}`; return out }
+const fileName = (n: string) => n.replace(/[^\p{L}\p{N} ._()&+-]/gu, ' ').replace(/^[^\p{L}\p{N}]+|[. ]+$/gu, '').slice(0, 70)
+/** A window of its own, or a tab when the app runs in a normal browser. */
+const openApart = async (names: string[]) => { if (matchMedia('(display-mode: browser)').matches) tab(names); else await api('POST', 'open-window', { boards: names }) }
+/** Copies a project to a board of its own. The project here stays. */
+async function ownBoard(n: BNode) {
+  const { nodes, edges, say } = useBoard.getState(), D = useDisk.getState(), clip = readClip(clipOf({ nodes, edges }, [n.id])!.text)!
+  await D.refresh()
+  const b = paste({ nodes: [], edges: [] }, clip, {}), { name } = await api('POST', 'files', { name: freeName(fileName(n.data.label) || 'Project'), board: JSON.parse(boardText(b)) })
+  await openApart([name]); say(`${n.data.label} now has a board of its own, called ${name}. This one stays as it was.`)
+}
 
 const projectsShown = () => shown().nodes.filter((n) => useBoard.getState().view === 'boxes' || n.type === 'project')
 /** Adds something at a point. In the Flow view the point only says which project. */
@@ -113,6 +126,7 @@ function Details() {
       </> : <h2>{picked.length} selected</h2>}
       {n?.type === 'project' && flowing && row.length > 1 && <><h3>Place among the projects</h3><div className="row">
         <button data-do="earlier" disabled={place === 0} onClick={() => S.reorder(n.id, row[place - 1])}>{across ? 'Move left' : 'Move up'}</button><button data-do="later" disabled={place === row.length - 1} onClick={() => S.reorder(n.id, row[place + 2])}>{across ? 'Move right' : 'Move down'}</button></div></>}
+      {n?.type === 'project' && row.length > 1 && <><h3>Work on it apart</h3><button data-do="own-board" onClick={() => void ownBoard(n).catch(oops)}>Copy to a board of its own</button></>}
       {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
       {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
       <div className="send"><span>A new project</span><button onClick={() => { const to = S.addProject(); give(to, false) }}>Move</button><button onClick={() => { const to = S.addProject(); give(to, true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(o.id, false)}>Move</button><button onClick={() => give(o.id, true)}>Copy</button></div>)}</>}
@@ -147,14 +161,24 @@ function Files({ ask }: { ask(title: string, value: string, go: (v: string) => P
   const D = useDisk(), box = useRef<HTMLDetailsElement>(null), pick = useRef<HTMLInputElement>(null)
   const run = (job: () => unknown) => { box.current!.open = false; Promise.resolve().then(job).catch(oops) }
   useEffect(() => { const f = (e: PointerEvent) => { if (box.current && !box.current.contains(e.target as Node)) box.current.open = false }; addEventListener('pointerdown', f, true); return () => removeEventListener('pointerdown', f, true) }, [])
-  const free = (n: string) => { let out = n; for (let i = 2; D.files.some((f) => f.name.toLowerCase() === out.toLowerCase()); i++) out = `${n} ${i}`; return out }
+  const free = freeName, [folders, setFolders] = useState<{ folder: string; boards: string[] }[]>([]), mine = folders.filter((f) => f.boards.some((b) => b.toLowerCase() === D.name?.toLowerCase())), shows = together()
+  const readFolders = () => api('GET', 'folders').then((r) => setFolders(r.folders))
+  const unpair = (f: { folder: string; boards: string[] }) => api('PUT', 'folders', { folder: f.folder, boards: f.boards.filter((b) => b.toLowerCase() !== D.name?.toLowerCase()) }).then(readFolders).catch(oops)
   const save = () => { const u = URL.createObjectURL(new Blob([boardText(useBoard.getState())], { type: 'application/json' })); download(u, `${D.name}.board.json`); setTimeout(() => URL.revokeObjectURL(u), 5000) }
   return (
-    <details className="menu" ref={box} onToggle={(e) => { if (e.currentTarget.open) void D.refresh().catch(oops) }}>
+    <details className="menu" ref={box} onToggle={(e) => { if (e.currentTarget.open) void Promise.all([D.refresh(), readFolders()]).catch(oops) }}>
       <summary data-do="files">{D.name ?? 'Boards'}</summary>
       <div className="sheet">
         <h3>Your boards</h3>
-        <ul>{D.files.map((f) => <li key={f.name}><button aria-current={f.name === D.name} onClick={() => run(async () => { await D.open(f.name); await fit() })}><b>{f.name}</b><small>{when(f.modified)}</small></button></li>)}</ul>
+        <ul>{D.files.map((f) => <li key={f.name}><button aria-current={f.name === D.name} onClick={() => run(async () => { await D.open(f.name); await fit() })}><b>{f.name}</b><small>{when(f.modified)}</small></button>
+          {f.name !== D.name && <span><button data-do="apart" aria-label={`Open ${f.name} in another window`} title="Open in another window" onClick={() => run(() => openApart([f.name]))}><svg viewBox="0 0 20 20"><path d="M8 4H4v12h12v-4M11 3h6v6M17 3l-8 8" /></svg></button>
+            {!shows.includes(f.name) && shows.length < 4 && <button data-do="beside" aria-label={`Show ${f.name} beside this board`} title="Show beside this board" onClick={() => run(async () => { await D.flush(); go([...(framed ? shows : [D.name!]), f.name]) })}><svg viewBox="0 0 20 20"><rect x="2" y="4" width="16" height="12" rx="2" /><path d="M10 4v12" /></svg></button>}</span>}
+        </li>)}</ul>
+        {framed && <button data-do="alone" onClick={() => run(async () => { await D.flush(); go([D.name!]) })}>Show only this board</button>}
+        <hr />
+        <h3>Claude works on this board from</h3>
+        {mine.map((f) => <div className="folder" key={f.folder}><code>{f.folder}</code><button aria-label={`Stop Claude in ${f.folder} from using this board`} onClick={() => void unpair(f)}>Remove</button></div>)}
+        {!mine.length && <p>No folder yet. Start Claude in a project folder and mention the board. It asks which board belongs there.</p>}
         <hr />
         <button onClick={() => run(() => ask('Name the new board', free('New board'), async (v) => { await D.make(v, { nodes: [], edges: [] }); useBoard.getState().addProject(); await fit() }))}>New board</button>
         <button onClick={() => run(async () => { await D.make(free('Example'), example()); await fit() })}>New from the example</button>
@@ -323,7 +347,7 @@ function onClipboard(e: ClipboardEvent) {
 export function App() {
   const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), across = useBoard((s) => s.across), board = useMemo(() => shown({ nodes, edges, view, open, plain, across }), [nodes, edges, view, open, plain, across]), isOpen = !!opened({ nodes, edges, view, open })
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
-  const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(() => innerWidth > 800), [dead, setDead] = useState('')
+  const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(() => innerWidth > 800 && !framed), [dead, setDead] = useState('')
   const alt = useRef(false), started = useRef(false)
   stage.flow = flow
   useEffect(() => {

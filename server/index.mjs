@@ -14,6 +14,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const dist = path.join(root, 'dist')
 const { version } = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
 const wantOpen = process.argv.includes('--open')
+/** Boards to show in the window that opens: --board=<name>, more than once for side by side. */
+const wanted = process.argv.filter((a) => a.startsWith('--board=')).map((a) => a.slice(8))
 const infoFile = path.join(files.home, '.server.json')
 
 // ---- Only one server per data folder
@@ -21,7 +23,7 @@ const old = await fs.readFile(infoFile, 'utf8').then(JSON.parse).catch(() => nul
 if (old) {
   const alive = await fetch(`http://127.0.0.1:${old.port}/api/health`, { signal: AbortSignal.timeout(1500) }).then((r) => r.json()).catch(() => null)
   if (alive?.app === 'architecture-board' && alive.pid === old.pid) {
-    if (wantOpen) await fetch(`http://127.0.0.1:${old.port}/api/open-window`, { method: 'POST', headers: { 'x-token': old.token } })
+    if (wantOpen) await fetch(`http://127.0.0.1:${old.port}/api/open-window`, { method: 'POST', headers: { 'x-token': old.token, 'content-type': 'application/json' }, body: JSON.stringify({ boards: wanted }) })
     console.log(`Architecture board is already running at http://127.0.0.1:${old.port}`)
     process.exit(0)
   }
@@ -37,8 +39,8 @@ const mine = (host) => [`127.0.0.1:${port}`, `localhost:${port}`].includes(host)
 /** Blocks other websites open in the browser from reaching this server. */
 const sameOrigin = (req) => mine(req.headers.host) && (!req.headers.origin || mine(req.headers.origin.replace(/^http:\/\//, '')))
 
-function openWindow() {
-  const url = `http://127.0.0.1:${port}/`
+function openWindow(boards = []) {
+  const url = `http://127.0.0.1:${port}/${boards.length ? '?' + new URLSearchParams(boards.map((b) => ['file', b])) : ''}`
   const env = process.env, tries = process.platform === 'win32'
     ? ['ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'].flatMap((k) => env[k] ? [path.join(env[k], 'Microsoft/Edge/Application/msedge.exe'), path.join(env[k], 'Google/Chrome/Application/chrome.exe')] : [])
     : process.platform === 'darwin' ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'] : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge']
@@ -60,8 +62,16 @@ async function body(req) {
 }
 async function api(req, parts) {
   const [area, rawName, sub, id, act] = parts, m = req.method
-  if (area === 'health' && m === 'GET') return { app: 'architecture-board', version, windows: windows.length, pid: process.pid }
-  if (area === 'open-window' && m === 'POST') { if (!tokenOk(req.headers['x-token'])) throw new files.Problem(403, 'Not allowed.'); openWindow(); return {} }
+  if (area === 'health' && m === 'GET') return { app: 'architecture-board', version, windows: windows.length, boards: [...new Set(windows.flatMap((w) => w.board ?? []))], pid: process.pid }
+  if (area === 'open-window' && m === 'POST') { 
+    // From outside with the token, or from the app itself, which sameOrigin has checked.
+    if (!tokenOk(req.headers['x-token']) && !req.headers.origin) throw new files.Problem(403, 'Not allowed.')
+    const { boards = [] } = req.headers['content-type'] ? await body(req) : {}
+    if (!Array.isArray(boards)) throw new files.Problem(400, 'boards must be a list.')
+    openWindow(boards.slice(0, 4).map(files.cleanName)); return {}
+  }
+  if (area === 'folders' && m === 'GET') return { folders: await files.folders() }
+  if (area === 'folders' && m === 'PUT') { const b = await body(req); return files.pair(b.folder, b.boards) }
   if (area === 'update' && m === 'GET') return updates.check(rawName === 'now')
   if (area === 'update' && m === 'POST') { await body(req); await updates.install(); setTimeout(restart, 300); return { restarting: true } }
   if (area !== 'files') throw new files.Problem(404, 'Not found.')
@@ -73,7 +83,7 @@ async function api(req, parts) {
   if (!sub) {
     if (m === 'GET') return files.read(name)
     if (m === 'PUT') { const b = await body(req); const r = await files.save(name, b.rev, b.board, b.by); tell(req, name); return r }
-    if (m === 'PATCH') return files.rename(name, (await body(req)).name)
+    if (m === 'PATCH') { const r = await files.rename(name, (await body(req)).name); tellAll({ event: 'renamed', name, to: r.name }, req.headers['x-window']); return r }
     if (m === 'DELETE') return files.remove(name)
   }
   if (sub === 'versions') {
@@ -95,7 +105,7 @@ const server = http.createServer(async (req, res) => {
     const data = await fs.readFile(file).catch(() => null)
     if (!data) return send(404, { error: 'Not found.' })
     res.writeHead(200, { 'content-type': types[path.extname(file)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': parts[0] === 'assets' ? 'max-age=31536000' : 'no-cache',
-      'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; frame-ancestors 'none'" })
+      'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; frame-ancestors 'self'" })
     res.end(data)
   } catch (e) {
     if (!(e instanceof files.Problem)) console.error(e)
@@ -125,6 +135,7 @@ function appWindow(ws, id) {
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw) } catch { return }
     if (m.event === 'focus') windows = [ws, ...windows.filter((w) => w !== ws)]
+    else if (m.event === 'board') ws.board = typeof m.name === 'string' ? m.name : undefined
     else waiting.get(m.id)?.(m)
   })
   ws.on('close', () => {
@@ -132,24 +143,29 @@ function appWindow(ws, id) {
     for (const [k, done] of waiting) if (k.startsWith(ws.id + ':')) done({ ok: false, code: 'failed', error: 'The app window was closed before this finished.' })
   })
 }
-/** One command at a time, whoever sends it. */
-let line = Promise.resolve()
 function controller(ws, name) {
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw) } catch { return }
-    line = line.then(() => run(m, (name || 'Claude').slice(0, 24))).then((r) => ws.readyState === 1 && ws.send(JSON.stringify({ id: m.id, ...r })))
+    void run(m, (name || 'Claude').slice(0, 24)).then((r) => ws.readyState === 1 && ws.send(JSON.stringify({ id: m.id, ...r })))
   })
 }
-function run(m, by) {
-  const win = windows[0]
-  if (!win) return { ok: false, code: 'no_window', error: 'No Architecture board window is open.' }
+/** Each command goes to a window that shows its board. Each window does one at a time, so one board never waits for another. */
+async function run(m, by) {
+  const names = new Set(windows.flatMap((w) => w.board?.toLowerCase() ?? []))
+  if (m.board === undefined && names.size > 1) return { ok: false, code: 'bad_args', error: 'Several boards are open, and this Claude session does not say which one it means. Restart the session, or reconnect architecture-board with /mcp.' }
+  const win = m.board === undefined ? windows[0] : windows.find((w) => w.board?.toLowerCase() === String(m.board).toLowerCase())
+  if (!win) return { ok: false, code: 'no_window', error: m.board === undefined ? 'No Architecture board window is open.' : `No window shows the board “${m.board}”.` }
+  return (win.line = (win.line ?? Promise.resolve()).then(() => send(win, m, by)))
+}
+function send(win, m, by) {
+  if (win.readyState !== 1) return { ok: false, code: 'no_window', error: 'The app window was closed.' }
   if (typeof m.cmd !== 'string') return { ok: false, code: 'bad_args', error: 'The command is missing.' }
   return new Promise((resolve) => {
     const id = `${win.id}:${++count}`
     const done = ({ ok, result, error, code }) => { clearTimeout(timer); waiting.delete(id); resolve(ok ? { ok, result } : { ok: false, error, code: code ?? 'failed' }) }
     const timer = setTimeout(() => done({ ok: false, code: 'timeout', error: 'The app did not finish this within 60 seconds. It may still have happened: check the board.' }), 60_000)
     waiting.set(id, done)
-    win.send(JSON.stringify({ id, cmd: m.cmd, args: m.args ?? {}, by }))
+    win.send(JSON.stringify({ id, cmd: m.cmd, args: m.args ?? {}, board: m.board, by }))
   })
 }
 const beat = setInterval(() => wss.clients.forEach((c) => c.ping()), 25_000)
@@ -160,7 +176,7 @@ server.on('listening', async () => {
   port = server.address().port
   await files.writeSafe(infoFile, { port, token, pid: process.pid, version })
   console.log(`Architecture board: http://127.0.0.1:${port}\nYour files: ${files.home}\nClose this window to stop it.`)
-  if (wantOpen) openWindow()
+  if (wantOpen) openWindow(wanted)
 })
 server.listen(port, '127.0.0.1')
 const stop = async () => {

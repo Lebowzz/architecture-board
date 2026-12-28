@@ -3,17 +3,19 @@
 // local board server over a WebSocket (see PROTOCOL.md). Stdout carries MCP traffic only.
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import WebSocket from 'ws';
 import { z } from 'zod';
+import * as files from '../server/files.mjs';
 
-const INFO_FILE = join(process.env.ARCHBOARD_HOME || join(homedir(), 'ArchitectureBoard'), '.server.json');
+const INFO_FILE = join(files.home, '.server.json');
 const REPO = fileURLToPath(new URL('..', import.meta.url));
+/** Where this Claude session works. Its boards are the ones paired with this folder. */
+const FOLDER = resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
 const COMMAND_TIMEOUT = 65_000; // the server itself gives up after 60 s
 const OPEN_TIMEOUT = 40_000;
 
@@ -40,9 +42,47 @@ async function health(info) {
   }
 }
 
-async function openWindows() {
+async function windowsNow() {
   const info = await readInfo();
-  return (info && (await health(info))?.windows) || 0;
+  const now = info && (await health(info));
+  return { count: now?.windows || 0, boards: now?.boards ?? [] };
+}
+
+// ---------------------------------------------------------------- the boards of this session
+
+/** Boards for this session only, when the user does not want them kept for the folder. */
+let onlyNow = null;
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+const quoted = (names) => names.map((n) => `"${n}"`).join(', ');
+
+async function myBoards() {
+  if (!onlyNow) return files.boardsOf(FOLDER);
+  const all = await files.list();
+  return onlyNow.flatMap((n) => all.find((f) => same(f.name, n))?.name ?? []);
+}
+async function existing(names) {
+  const all = (await files.list()).map((f) => f.name);
+  return names.map((n) => {
+    const found = all.find((x) => same(x, n));
+    if (!found) throw new Error(`There is no board called "${n}". There are: ${quoted(all) || 'none yet'}.`);
+    return found;
+  });
+}
+async function unpaired() {
+  const all = (await files.list()).map((f) => f.name);
+  return `This folder (${FOLDER}) has no board yet, so nothing was done. Ask the user which one belongs to it, then remember it: new_file for a new board, for example "${basename(FOLDER)}", or use_boards for one they already have${all.length ? `: ${quoted(all)}` : ' (there are none yet)'}. Do not choose for them.`;
+}
+/** The one board a call is for. Never a guess: with several, the call has to say which. */
+async function boardFor(asked) {
+  const mine = await myBoards();
+  if (!mine.length) throw new Error(await unpaired());
+  if (asked === undefined) {
+    if (mine.length > 1) throw new Error(`This session works with ${quoted(mine)}. Say which one with board.`);
+    return { board: mine[0], mine };
+  }
+  const board = mine.find((n) => same(n, asked));
+  if (!board) throw new Error(`This session does not work with "${asked}", only with ${quoted(mine)}. If the user asks for it, add it with use_boards.`);
+  return { board, mine };
 }
 
 let socket = null;
@@ -66,7 +106,7 @@ async function connect() {
 let lastId = 0;
 
 /** Sends one command, exactly once, and waits for its answer. */
-function send(ws, cmd, args) {
+function send(ws, cmd, args, board) {
   const id = String(++lastId);
   return new Promise((resolve, reject) => {
     const finish = (settle, value) => {
@@ -90,20 +130,24 @@ function send(ws, cmd, args) {
     const timer = setTimeout(() => unsure('Architecture board did not answer in time.'), COMMAND_TIMEOUT);
     ws.on('message', onMessage);
     ws.on('close', onClose);
-    ws.send(JSON.stringify({ id, cmd, args }));
+    ws.send(JSON.stringify({ id, cmd, args, board }));
   });
 }
 
-/** Makes sure a window is connected, launching the app at most once. */
-async function openApp() {
-  if (await openWindows()) return { open: true, alreadyOpen: true };
+/** Makes sure these boards are on screen, launching the app at most once. When none of `mine` is, they all open side by side. */
+async function openApp(wanted, mine = wanted) {
+  const now = await windowsNow();
+  const shows = (list, name) => list.some((b) => same(b, name));
+  const missing = wanted.filter((b) => !shows(now.boards, b));
+  if (now.count && !missing.length) return { open: true, alreadyOpen: true };
+  const opening = mine.some((b) => shows(now.boards, b)) ? missing : mine;
 
   // ARCHBOARD_LAUNCH (a JSON array: program, then arguments) replaces the launch command in tests.
   const [program, ...args] = process.env.ARCHBOARD_LAUNCH
     ? JSON.parse(process.env.ARCHBOARD_LAUNCH)
     : [process.execPath, join(REPO, 'server', 'index.mjs'), '--open'];
   let failed = false;
-  const child = spawn(program, args, { cwd: REPO, detached: true, windowsHide: true, stdio: 'ignore' });
+  const child = spawn(program, [...args, ...opening.map((b) => `--board=${b}`)], { cwd: REPO, detached: true, windowsHide: true, stdio: 'ignore' });
   child.on('error', () => (failed = true));
   // Exit code 0 is normal: a server was already running and only a window was opened.
   child.on('exit', (code) => (failed ||= code !== 0));
@@ -111,32 +155,34 @@ async function openApp() {
 
   const deadline = Date.now() + OPEN_TIMEOUT;
   while (Date.now() < deadline) {
-    if (await openWindows()) return { open: true, alreadyOpen: false };
+    const { count, boards } = await windowsNow();
+    if (count && opening.every((b) => shows(boards, b))) return { open: true, alreadyOpen: false };
     if (failed) throw new Error('Architecture board could not be started. Ask the user to start it by hand to see why.');
     await sleep(250);
   }
   throw new Error('Architecture board was started, but no window connected within 40 seconds. Ask the user to check it.');
 }
 
-async function run(cmd, args) {
+async function run(cmd, args, asked) {
+  const { board, mine } = await boardFor(asked);
   let launched = false;
   const connectOrOpen = async () => {
     let ws = await connect();
     if (!ws && !launched) {
       launched = true;
-      await openApp();
+      await openApp([board], mine);
       ws = await connect();
     }
     if (!ws) throw new Error('Could not connect to Architecture board.');
     return ws;
   };
 
-  let reply = await send(await connectOrOpen(), cmd, args);
+  let reply = await send(await connectOrOpen(), cmd, args, board);
   // no_window means the command did not run, so sending it again is safe.
   if (!reply.ok && reply.code === 'no_window' && !launched) {
     launched = true;
-    await openApp();
-    reply = await send(await connectOrOpen(), cmd, args);
+    await openApp([board], mine);
+    reply = await send(await connectOrOpen(), cmd, args, board);
   }
   if (!reply.ok) throw new Error(reply.error || 'Architecture board could not do that.');
   return reply.result ?? {};
@@ -158,6 +204,7 @@ function enqueue(job, signal) {
 
 const id = z.string().min(1);
 const name = z.string().min(1);
+const board = z.string().min(1).optional().describe('Which board, when this session works with several');
 const project = id.optional().describe('Project id. Leave out for the whole board.');
 const inBox = id.optional().describe('Id of the project or area to put it in');
 const detail = z.string().optional().describe('Short line shown on the component');
@@ -217,9 +264,6 @@ const commands = [
   ['undo', 'Undo the last change on the board. done is false when there was nothing to undo.', changes, {}],
   ['redo', 'Redo the change that was last undone. done is false when there was nothing to redo.', changes, {}],
   ['screenshot', `Get a picture of the board. Use it to check the layout after making changes; use get_board for ids and text. ${USER_CONTENT}`, reads, { project }],
-  ['list_files', `List the user's board files and which one is open. ${USER_CONTENT}`, reads, {}],
-  ['open_file', 'Open another board file in the app window. Ids belong to one file, so call get_board afterwards.', shows, { name: name.describe('File name from list_files') }],
-  ['new_file', 'Create a new board file and open it.', adds, { name, example: z.boolean().optional().describe('Start from the example board instead of an empty one') }],
   ['save_version', 'Save a named version of the board to go back to. Use before big changes.', adds, { label: z.string().min(1).describe('What this version is, in a few words') }],
   ['list_versions', `List the saved versions of the open board. ${USER_CONTENT}`, reads, {}],
   ['restore_version', 'Put the board back to a saved version. The current state is saved as a version first. Only when the user wants it.', changes, { id: id.describe('Version id from list_versions') }],
@@ -229,6 +273,8 @@ const server = new McpServer(
   { name: 'architecture-board', version: '1.0.0' },
   {
     instructions: `Architecture board is a diagram app on the user's computer. They watch your cursor do each action in the open window, about a second each. The app opens by itself when needed.
+- Each folder has its own board or boards, and this session only reaches those. If the folder has none yet, ask the user which one belongs to it. Add another project's board only when the user asks for it.
+- When a session has several boards, say which one with board in every call. Ids belong to one board.
 - Start with get_board. Refer to things by id, never by name.
 - Before a group of actions, use say to tell the user what you are about to do.
 - Call save_version before big changes.
@@ -252,11 +298,43 @@ function addTool(toolName, description, annotations, args, job) {
 
 const asText = (value) => ({ type: 'text', text: JSON.stringify(value) });
 
-addTool('open_app', 'Open the Architecture board window and wait until it is ready. Does nothing when a window is already open. Other tools do this by themselves, so use it only when the user asks to open the app.', shows, {}, async () => [asText(await openApp())]);
+addTool('open_app', 'Show the board of this folder in the Architecture board window, and wait until it is ready. With several boards, they open side by side. Does nothing when they are already on screen. Other tools do this by themselves, so use it only when the user asks to open the app.', shows, { board }, async ({ board: asked }) => {
+  const mine = await myBoards();
+  if (!mine.length) return [asText({ ...(await openApp([])), note: await unpaired() })];
+  return [asText({ ...(await openApp(asked === undefined ? mine : [(await boardFor(asked)).board], mine)), boards: mine })];
+});
+
+addTool('list_files', `List the boards this session works with, and the names of the user's other boards. ${USER_CONTENT}`, reads, {}, async () => {
+  const boards = await myBoards();
+  return [asText({ folder: FOLDER, boards, others: (await files.list()).map((f) => f.name).filter((n) => !boards.includes(n)) })];
+});
+
+addTool('use_boards', 'Choose which boards the Claude sessions in this folder work with. This replaces the list, so name every board to keep. Only after the user said which. Give several when one session has to read or compare several projects.', sets, {
+  names: z.array(name).min(1).max(4).describe('Board names from list_files'),
+  only_this_session: z.boolean().optional().describe('True to leave what is remembered for the folder as it is'),
+}, async ({ names, only_this_session }) => {
+  const boards = [...new Set(await existing(names))];
+  if (only_this_session) onlyNow = boards;
+  else {
+    await files.pair(FOLDER, boards);
+    onlyNow = null;
+  }
+  return [asText({ folder: FOLDER, boards })];
+});
+
+addTool('new_file', 'Create a new board for this folder and open it. If the folder already has a board, it gets this one as well.', adds, { name, example: z.boolean().optional().describe('Start from the example board instead of an empty one') }, async (input) => {
+  const mine = await myBoards();
+  const { name: made } = await files.create(input.name, { nodes: [], edges: [] });
+  if (onlyNow) onlyNow = [...mine, made];
+  else await files.pair(FOLDER, [...mine, made]);
+  await openApp([made]);
+  if (input.example) await run('fill_example', {}, made);
+  return [asText({ name: made, boards: [...mine, made] })];
+});
 
 for (const [cmd, description, annotations, args] of commands) {
-  addTool(cmd, description, annotations, args, async (input) => {
-    const result = await run(cmd, input);
+  addTool(cmd, description, annotations, { ...args, board }, async ({ board: asked, ...input }) => {
+    const result = await run(cmd, input, asked);
     if (cmd !== 'screenshot') return [asText(result)];
     const { png, ...size } = result;
     if (!png) throw new Error('Architecture board returned no picture.');

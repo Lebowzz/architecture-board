@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { example } from './example'
+import { asked, here } from './panes'
 import { boardText, parseBoard, useBoard, type Board } from './store'
 
 export type FileRow = { name: string; modified: string }
@@ -28,6 +29,8 @@ type Disk = {
   open(name: string): Promise<void>
   make(name: string, board: Board): Promise<void>
   rename(to: string): Promise<void>
+  /** Another window gave this board another name. */
+  renamed(to: string): void
   remove(name: string): Promise<void>
   flush(): Promise<void>
   loadVersions(): Promise<void>
@@ -45,8 +48,9 @@ export const useDisk = create<Disk>((set, get) => ({
   rev: 0, files: [], folder: '', versions: [], state: 'saved',
   start: async () => {
     await get().refresh()
-    const { files } = get(), want = new URLSearchParams(location.search).get('file') ?? last.get()
-    const pick = files.find((x) => x.name === want) ?? files[0]
+    const { files } = get(), own = asked()[0], want = own ?? last.get()
+    const pick = files.find((x) => x.name.toLowerCase() === want?.toLowerCase()) ?? files[0]
+    if (own && pick && pick.name.toLowerCase() !== own.toLowerCase()) useBoard.getState().say(`There is no board called “${own}” any more, so this is another one.`)
     if (pick) await get().open(pick.name)
     else await get().make('Example', example())
   },
@@ -56,20 +60,21 @@ export const useDisk = create<Disk>((set, get) => ({
     const file = await api('GET', f(name))
     show(parseBoard(JSON.stringify(file.board)))
     set({ name: file.name, rev: file.rev, looking: undefined, state: 'saved', problem: undefined })
-    last.set(file.name)
+    last.set(file.name); here(file.name)
     await get().loadVersions()
   },
   make: async (name, board) => { await get().flush(); const file = await api('POST', 'files', { name, board: plain(board) }); await get().refresh(); await get().open(file.name) },
   rename: async (to) => {
     await get().flush()
     const r = await api('PATCH', f(get().name!), { name: to })
-    set({ name: r.name }); last.set(r.name)
+    set({ name: r.name }); last.set(r.name); here(r.name)
     await get().refresh()
   },
+  renamed: (to) => { set({ name: to }); here(to) },
   remove: async (name) => {
     if (name === get().name) await get().flush()
     await api('DELETE', f(name)); await get().refresh()
-    if (name === get().name) { set({ name: undefined }); await get().start() }
+    if (name === get().name) { set({ name: undefined }); history.replaceState(null, '', '/'); await get().start() }
   },
   flush: async () => {
     clearTimeout(timer)

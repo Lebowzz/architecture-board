@@ -122,6 +122,7 @@ export const rename = (name, to) => lock(cleanName(name), async () => {
   await read(name)
   await fs.rename(boardPath(name), boardPath(to))
   if (await exists(versionDir(name))) await fs.rename(versionDir(name), versionDir(to))
+  await repair(cleanName(name), cleanName(to))
   return { name: cleanName(to) }
 })
 /** Nothing is erased: the board and its versions go to the .trash folder. */
@@ -131,6 +132,33 @@ export const remove = (name) => lock(cleanName(name), async () => {
   await fs.mkdir(dir, { recursive: true })
   await fs.rename(boardPath(name), path.join(dir, cleanName(name) + EXT))
   if (await exists(versionDir(name))) await fs.rename(versionDir(name), path.join(dir, 'versions'))
+  await repair(cleanName(name))
   return {}
 })
+// ---- Which boards the Claude sessions of a folder work with: { "<folder>": ["<board>"] }
+const folderFile = path.join(home, '.folders.json')
+const lower = (s) => s.toLowerCase(), sameFolder = (a, b) => { const [x, y] = [a, b].map((p) => path.resolve(p)); return process.platform === 'win32' ? lower(x) === lower(y) : x === y }
+export async function folders() {
+  const all = await readJson(folderFile)
+  return Object.entries(all && typeof all === 'object' ? all : {}).filter(([, b]) => Array.isArray(b)).map(([folder, b]) => ({ folder, boards: b.filter((x) => typeof x === 'string') }))
+}
+/** Without boards, the folder is forgotten. */
+export const pair = (folder, boards) => lock('.folders', async () => {
+  if (typeof folder !== 'string' || !path.isAbsolute(folder) || !Array.isArray(boards)) throw new Problem(400, 'Give a folder and its boards.')
+  const names = [...new Set(boards.map(cleanName))], rest = (await folders()).filter((f) => !sameFolder(f.folder, folder))
+  await writeFolders(names.length ? [...rest, { folder: path.resolve(folder), boards: names }] : rest)
+  return { folder: path.resolve(folder), boards: names }
+})
+const writeFolders = (list) => writeSafe(folderFile, Object.fromEntries(list.map((f) => [f.folder, f.boards])))
+/** Keeps the pairs right when a board gets another name, or goes away. */
+const repair = (name, to) => lock('.folders', async () => {
+  const all = await folders()
+  if (!all.some((f) => f.boards.some((b) => lower(b) === lower(name)))) return
+  await writeFolders(all.map((f) => ({ ...f, boards: f.boards.flatMap((b) => (lower(b) !== lower(name) ? [b] : to ? [to] : [])) })).filter((f) => f.boards.length))
+})
+/** The boards of a folder that still exist, as they are called now. */
+export async function boardsOf(folder) {
+  const names = (await folders()).find((f) => sameFolder(f.folder, folder))?.boards ?? [], all = await list()
+  return names.flatMap((n) => all.find((f) => lower(f.name) === lower(n))?.name ?? [])
+}
 export { writeSafe }

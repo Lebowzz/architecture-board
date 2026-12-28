@@ -16,9 +16,18 @@ export const stage: { flow?: ReactFlowInstance<BNode, BEdge> } = {}
 type Cursor = { on: boolean; x: number; y: number; name: string; doing: string; says?: string; press: boolean; carry?: string; stopped: boolean }
 export const useCursor = create<Cursor>(() => ({ on: false, x: innerWidth / 2, y: innerHeight / 2, name: 'Claude', doing: '', press: false, stopped: false }))
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** In a window nobody can see, browsers slow timers down a lot, and there is nothing to watch, so it goes on quickly. */
+const wait = (ms: number) => new Promise<void>((r) => {
+  if (!document.hidden) { setTimeout(r, ms); return }
+  const end = performance.now() + Math.min(ms, 80), c = new MessageChannel()
+  c.port1.onmessage = () => { if (performance.now() < end) c.port2.postMessage(0); else { c.port1.close(); r() } }
+  c.port2.postMessage(0)
+})
 class Refuse extends Error { constructor(message: string, public code = 'bad_args') { super(message) } }
-const check = () => { if (useCursor.getState().stopped) throw new Refuse('The person pressed Stop in the app. Ask them before going on; they can press Resume.', 'failed') }
+/** The board the command at hand is for. */
+let meant: string | undefined
+const elsewhere = () => meant !== undefined && useDisk.getState().name?.toLowerCase() !== meant.toLowerCase()
+const check = () => { if (elsewhere()) throw new Refuse(`The person opened another board in this window, so this stopped. Read “${meant}” again before going on.`, 'failed'); if (useCursor.getState().stopped) throw new Refuse('The person pressed Stop in the app. Ask them before going on; they can press Resume.', 'failed') }
 
 async function glide(x: number, y: number) {
   check()
@@ -248,6 +257,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
   list_files: async () => { await useDisk.getState().refresh(); const { files, folder, name } = useDisk.getState(); return { current: name, folder, files } },
   open_file: async (a) => { await toElement(document.querySelector('[data-do="files"]')); await useDisk.getState().open(need(a.name, 'name')); await fit(); return { name: useDisk.getState().name } },
   new_file: async (a) => { await toElement(document.querySelector('[data-do="files"]')); await useDisk.getState().make(need(a.name, 'name'), a.example ? example() : { nodes: [], edges: [] }); await fit(); return { name: useDisk.getState().name } },
+  fill_example: async () => { if (nodesNow().length) throw new Refuse('This board is not empty.'); const b = example(); useBoard.setState({ nodes: b.nodes, edges: b.edges }); await fit(); return {} },
   save_version: async (a) => { const label = need(a.label, 'label'); await toElement(document.querySelector('[data-do="versions"]')); return { id: await useDisk.getState().keep(label, 'Claude') } },
   list_versions: async () => { await useDisk.getState().flush(); await useDisk.getState().loadVersions(); return { versions: useDisk.getState().versions } },
   restore_version: async (a) => { await toElement(document.querySelector('[data-do="versions"]')); return { restored: await useDisk.getState().restore(need(a.id, 'id'), 'Claude') } },
@@ -262,8 +272,10 @@ const words: Record<string, string> = {
 export async function fit() { await wait(60); await show(shown().nodes.filter((n) => !n.parentId).map((n) => rect(n.id)), true) }
 
 let rest: ReturnType<typeof setTimeout>
-async function run(m: { id: string; cmd: string; args: any; by: string }) {
+async function run(m: { id: string; cmd: string; args: any; board?: string; by: string }) {
   clearTimeout(rest)
+  meant = m.board
+  if (elsewhere()) return { id: m.id, ok: false, error: `No window shows the board “${meant}”.`, code: 'no_window' }
   try {
     check()
     const job = Object.hasOwn(commands, m.cmd) ? commands[m.cmd] : undefined
@@ -292,17 +304,19 @@ async function run(m: { id: string; cmd: string; args: any; by: string }) {
 export function listen() {
   const ws = new WebSocket(`ws://${location.host}/ws?role=app&window=${windowId}`)
   let line = Promise.resolve()
-  ws.onopen = () => { if (document.hasFocus()) ws.send('{"event":"focus"}'); void useDisk.getState().flush().catch(() => {}) }
+  const board = () => { if (ws.readyState === 1) ws.send(JSON.stringify({ event: 'board', name: useDisk.getState().name })) }, off = useDisk.subscribe((s, p) => { if (s.name !== p.name) board() })
+  ws.onopen = () => { board(); if (document.hasFocus()) ws.send('{"event":"focus"}'); void useDisk.getState().flush().catch(() => {}) }
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data)
     if (m.event === 'hello') void meet(m.build)
+    else if (m.event === 'renamed') { if (m.name.toLowerCase() === useDisk.getState().name?.toLowerCase()) useDisk.getState().renamed(m.to) }
     else if (m.event === 'changed') {
       // Another window saved this same board. If nothing is waiting here, just show the new state.
       const d = useDisk.getState()
       if (m.name.toLowerCase() === d.name?.toLowerCase() && d.state === 'saved' && !d.looking) void d.open(d.name!)
     } else if (m.cmd) line = line.then(async () => { const r = await run(m); if (ws.readyState === 1) ws.send(JSON.stringify(r)) })
   }
-  ws.onclose = () => setTimeout(listen, 1500)
+  ws.onclose = () => { off(); setTimeout(listen, 1500) }
   const focus = () => { if (ws.readyState === 1) ws.send('{"event":"focus"}') }
   addEventListener('focus', focus)
   ws.addEventListener('close', () => removeEventListener('focus', focus))
