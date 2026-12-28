@@ -2,14 +2,37 @@
 // It is worked out from the connections. The places saved on the board are not touched.
 import dagre from '@dagrejs/dagre'
 import { H, W } from './kinds'
-import { isBox, projectOf, useBoard, type BEdge, type BNode, type Board } from './store'
+import { bent, type P } from './lines'
+import { panel, type Panel } from './steps'
+import { abs, isBox, projectOf, size, useBoard, type BEdge, type BNode, type Board, type Data, type Level } from './store'
 
-/** A drawn line: its path, where its label goes, and where its arrow points. */
-export type Route = { d: string; x: number; y: number; tx: number; ty: number; back: boolean }
-type P = { x: number; y: number }
-type Lane = { w: number; h: number; at: Map<string, P>; routes: Map<string, Route> }
+/** A drawn line: its path, where its label goes, and where its arrow points. Quiet lines go to supporting parts. */
+export type Route = { d: string; x: number; y: number; tx: number; ty: number; turn: number; back?: boolean; quiet?: boolean }
+/** What a project shows behind its parts. */
+export type Guide = { columns: { x: number; w: number; name: string }[]; band?: { y: number; name: string } }
+type Lane = { w: number; h: number; at: Map<string, P>; routes: Map<string, Route>; side: Set<string>; guide: Guide }
 
-const SIDE = 44, TOP = 34, UNDER = 60, GAP = 190, ROW = 5
+const SIDE = 44, TOP = 84, UNDER = 52, GAP = 190, SEP = 60, MOST = 5
+
+/** How big a part is drawn. Main software stands out, supporting parts step back. */
+const scale: Record<Level, number> = { main: 1.4, normal: 1, minor: 0.8 }
+const quietKinds = new Set(['identity', 'vault', 'monitor', 'registry'])
+export const levelOf = (d: Data): Level => d.level ?? (quietKinds.has(d.kind) ? 'minor' : 'normal')
+
+/** Each column holds one role, in this order when several share a step. */
+const roles = ['People', 'Entry points', 'Tools', 'Checks', 'AI models', 'Logic', 'Adapters and gateways', 'Notes', 'Data', 'Outside systems']
+const DATA = 8, OUTSIDE = 9
+function roleOf({ kind, pattern }: Data): number {
+  if (pattern === 'adapter' || pattern === 'gateway') return 6
+  if (pattern === 'policy' || ['rule', 'licence', 'identity', 'vault'].includes(kind)) return 3
+  if (kind === 'external') return OUTSIDE
+  if (['db', 'table', 'blob', 'file', 'cache', 'vector'].includes(kind)) return DATA
+  if (['person', 'team'].includes(kind)) return 0
+  if (['agent', 'webapp', 'email', 'gateway', 'mcp'].includes(kind)) return 1
+  if (kind === 'tool') return 2
+  if (['model', 'prompt'].includes(kind)) return 4
+  return ['note', 'decision'].includes(kind) ? 7 : 5
+}
 
 /** Links that would lead back to an earlier step, like a reply. Dashed links give way first. */
 function backLinks(edges: BEdge[]): Set<string> {
@@ -26,61 +49,127 @@ function backLinks(edges: BEdge[]): Set<string> {
   return back
 }
 
-function lane(parts: BNode[], edges: BEdge[]): Lane {
-  const at = new Map<string, P>(), routes = new Map<string, Route>(), back = backLinks(edges)
-  const linked = new Set(edges.flatMap((e) => [e.source, e.target]))
-  let w = 0, h = 0
-  if (linked.size) {
+/** Gives every part of the main flow a column: after everything that leads to it, and never beside another role. */
+function columnsOf(parts: BNode[], edges: BEdge[]) {
+  const from = new Map<string, string[]>(parts.map((n) => [n.id, []])), to = new Map<string, string[]>(parts.map((n) => [n.id, []]))
+  for (const e of edges) { to.get(e.source)!.push(e.target); from.get(e.target)!.push(e.source) }
+  const role = new Map(parts.map((n) => [n.id, roleOf(n.data)])), left = new Set(parts.map((n) => n.id)), out: { name: string; ids: string[] }[] = []
+  // Stores and outside systems where the flow ends belong together at the far right.
+  const ends = parts.filter((n) => role.get(n.id)! >= DATA && !to.get(n.id)!.length && from.get(n.id)!.length).map((n) => n.id)
+  ends.forEach((id) => left.delete(id))
+  const add = (r: number, ids: string[]) => {
+    // Nothing here leads to anything else here, so a tall column can be cut into several.
+    const each = Math.ceil(ids.length / Math.ceil(ids.length / MOST))
+    for (let i = 0; i < ids.length; i += each) out.push({ name: roles[r], ids: ids.slice(i, i + each) })
+  }
+  const ready = (id: string) => from.get(id)!.every((x) => !left.has(x))
+  while (left.size) {
+    // Take one role at a time, with everything of that role that can already come, so a role returns only when the flow does.
+    const r = Math.min(...[...left].filter(ready).map((id) => role.get(id)!)), depth = new Map<string, number>()
+    for (let more = true; more;) {
+      more = false
+      for (const id of [...left]) if (role.get(id) === r && ready(id)) { depth.set(id, Math.max(-1, ...from.get(id)!.map((x) => depth.get(x) ?? -1)) + 1); left.delete(id); more = true }
+    }
+    // Something that only joins in stands right before the part it joins.
+    for (const [id, d] of depth) { const next = to.get(id)!.filter((x) => depth.has(x)); if (!d && !from.get(id)!.length && next.length) depth.set(id, Math.min(...next.map((x) => depth.get(x)!)) - 1) }
+    for (let d = 0; d <= Math.max(...depth.values()); d++) { const ids = [...depth].filter((x) => x[1] === d).map((x) => x[0]); if (ids.length) add(r, ids) }
+  }
+  for (const r of [DATA, OUTSIDE]) { const ids = ends.filter((id) => role.get(id) === r); if (ids.length) add(r, ids) }
+  return out
+}
+
+function lane(parts: BNode[], all: BEdge[]): Lane {
+  const at = new Map<string, P>(), routes = new Map<string, Route>(), guide: Guide = { columns: [] }
+  const k = new Map(parts.map((n) => [n.id, scale[levelOf(n.data)]])), wide = (id: string) => W * k.get(id)!, high = (id: string) => H * k.get(id)!
+  // Supporting parts, and parts without connections, stand in a strip below, unless the flow passes through them.
+  const has = (id: string, end: 'source' | 'target') => all.some((e) => e[end] === id)
+  const side = new Set(parts.filter((n) => { const i = has(n.id, 'target'), o = has(n.id, 'source'); return levelOf(n.data) === 'minor' ? !(i && o) : !i && !o }).map((n) => n.id))
+  const core = parts.filter((n) => !side.has(n.id)), edges = all.filter((e) => !side.has(e.source) && !side.has(e.target))
+  const back = backLinks(edges), lead = (e: BEdge) => (back.has(e.id) ? [e.target, e.source] : [e.source, e.target])
+  const column = new Map<string, number>(), spans: { l: number; r: number; name: string }[] = []
+  let w = 0, h = TOP
+  if (core.length) {
+    const columns = columnsOf(core, edges.map((e) => { const [source, target] = lead(e); return { ...e, source, target } }))
+    columns.forEach((c, i) => c.ids.forEach((id) => column.set(id, i)))
     const g = new dagre.graphlib.Graph({ multigraph: true })
-    g.setGraph({ rankdir: 'LR', nodesep: 18, edgesep: 16, ranksep: 74, marginx: SIDE, marginy: TOP })
+    // The library leaves a rank between columns for labels, so ours are the even ones.
+    const ranker = (x: any) => { for (const id of x.nodes()) x.node(id).rank = 2 * (column.get(id) ?? 0) }
+    g.setGraph({ rankdir: 'LR', nodesep: 16, edgesep: 14, ranksep: SEP, marginx: SIDE, marginy: TOP, ranker: ranker as any })
     g.setDefaultEdgeLabel(() => ({}))
-    for (const n of parts) if (linked.has(n.id)) g.setNode(n.id, { width: W, height: H + UNDER })
+    for (const n of core) g.setNode(n.id, { width: wide(n.id), height: high(n.id) + UNDER })
     for (const e of edges) {
-      const label = e.data?.label, [a, b] = back.has(e.id) ? [e.target, e.source] : [e.source, e.target]
+      const label = e.data?.label, [a, b] = lead(e)
       g.setEdge(a, b, { width: label ? label.length * 6.5 + 14 : 0, height: label ? 18 : 0, labelpos: 'c', weight: e.data?.dashed ? 1 : 2 }, e.id)
     }
     dagre.layout(g)
     const size = g.graph() as { width?: number; height?: number }
-    w = size.width ?? 0; h = size.height ?? 0
-    const columns = new Set<number>()
-    for (const id of g.nodes()) { const n = g.node(id) as P; at.set(id, { x: n.x - W / 2, y: n.y - H / 2 }); columns.add(Math.round(n.x)) }
+    w = size.width ?? 0; h = (size.height ?? 0) - TOP + 24
+    for (const id of g.nodes()) { const n = g.node(id) as P; at.set(id, { x: n.x - wide(id) / 2, y: n.y - high(id) / 2 }) }
+    for (const c of columns) { const l = Math.min(...c.ids.map((id) => at.get(id)!.x)); spans.push({ l, r: Math.max(...c.ids.map((id) => at.get(id)!.x + wide(id))), name: c.name }) }
     for (const e of edges) {
-      const isBack = back.has(e.id), [a, b] = isBack ? [e.target, e.source] : [e.source, e.target]
+      const isBack = back.has(e.id), [a, b] = lead(e)
       const r = g.edge({ v: a, w: b, name: e.id }) as { points: P[]; x?: number; y?: number }
       const from = at.get(a)!, to = at.get(b)!, label = e.data?.label && r.x !== undefined ? { x: r.x, y: r.y! } : undefined
-      const start = { x: from.x + W, y: from.y + H / 2 }, end = { x: to.x, y: to.y + H / 2 }
+      const start = { x: from.x + wide(a), y: from.y + high(a) / 2 }, end = { x: to.x, y: to.y + high(b) / 2 }
       // Keep level while passing a column, so a long line does not cut through the parts in it.
-      const via = r.points.slice(1, -1).flatMap((p) => columns.has(Math.round(p.x)) ? [{ x: p.x - W / 2, y: p.y }, { x: p.x + W / 2, y: p.y }] : [])
+      const via = r.points.slice(1, -1).flatMap((p) => { const s = spans.find((c) => p.x > c.l && p.x < c.r); return s ? [{ x: s.l, y: p.y }, { x: s.r, y: p.y }] : [] })
       if (label) { const i = via.findIndex((p) => p.x > label.x); if (i % 2 !== 1) via.splice(i < 0 ? via.length : i, 0, label) }
       let line = [start, ...via, end]
       if (isBack) line = line.reverse()
       const d = line.map((p, i) => { if (!i) return `M${p.x} ${p.y}`; const q = line[i - 1], m = (p.x + q.x) / 2; return `C${m} ${q.y} ${m} ${p.y} ${p.x} ${p.y}` }).join('')
       const last = line.at(-1)!, spot = label ?? { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
-      routes.set(e.id, { d, ...spot, tx: last.x, ty: last.y, back: isBack })
+      routes.set(e.id, { d, ...spot, tx: last.x, ty: last.y, turn: isBack ? 180 : 0, back: isBack })
     }
+    spans.forEach((s, i) => {
+      const l = i ? (spans[i - 1].r + s.l) / 2 : 0, r = i < spans.length - 1 ? (s.r + spans[i + 1].l) / 2 : w, prev = guide.columns.at(-1)
+      if (prev?.name === s.name) prev.w = r - prev.x
+      else guide.columns.push({ x: l, w: r - l, name: s.name })
+    })
   }
-  // Parts without connections have no place in the order, so they wait underneath.
-  const loose = parts.filter((n) => !linked.has(n.id)), y0 = linked.size ? h + 12 : TOP + 20
-  loose.forEach((n, i) => at.set(n.id, { x: SIDE + (i % ROW) * (W + 28), y: y0 + Math.floor(i / ROW) * (H + UNDER) }))
-  if (loose.length) { w = Math.max(w, SIDE * 2 + Math.min(loose.length, ROW) * (W + 28) - 28); h = y0 + Math.ceil(loose.length / ROW) * (H + UNDER) + 8 }
-  return { w, h, at, routes }
+  if (side.size) {
+    const links = all.filter((e) => side.has(e.source) || side.has(e.target)), users = (id: string) => links.filter((e) => e.source === id || e.target === id).map((e) => (e.source === id ? e.target : e.source)).filter((x) => at.has(x))
+    // Each one stands below the parts that use it, as far as there is room.
+    const want = [...side].map((id) => { const u = users(id); return { id, x: u.length ? u.reduce((t, x) => t + at.get(x)!.x, 0) / u.length : Infinity } }).sort((a, b) => a.x - b.x)
+    const used = want.filter((x) => users(x.id).length).map((x) => x.id), bus = (id: string) => h + 12 + Math.max(0, used.indexOf(id)) * 8
+    const y0 = h + 12 + used.length * 8, need = [...side].reduce((t, id) => t + wide(id) + 36, 0)
+    let x = SIDE, rest = need
+    for (const s of want) { x = Math.max(x, Math.min(s.x, Math.max(w, need + SIDE) - SIDE - rest)); at.set(s.id, { x, y: y0 + 52 }); x += wide(s.id) + 36; rest -= wide(s.id) + 36 }
+    w = Math.max(w, x + SIDE - 36)
+    for (const e of links) {
+      const out = side.has(e.target), id = out ? e.target : e.source, other = out ? e.source : e.target, p = at.get(id)!, o = at.get(other)!, mid = p.x + wide(id) / 2, y = bus(id), n = Math.max(0, used.indexOf(id))
+      let line: P[]
+      if (side.has(other)) { const m = o.x + wide(other) / 2; line = [{ x: m, y: o.y }, { x: m, y }, { x: mid, y }, { x: mid, y: p.y }] }
+      else {
+        const s = spans[column.get(other)!], gx = out ? s.r + 12 + (n % 5) * 5 : s.l - 18 - (n % 5) * 5, oy = o.y + high(other) / 2
+        line = [{ x: out ? o.x + wide(other) : o.x, y: oy }, { x: gx, y: oy }, { x: gx, y }, { x: mid, y }, { x: mid, y: p.y }]
+      }
+      if (!out) line = line.reverse()
+      const last = line.at(-1)!, spot = side.has(other) ? line[1] : line[out ? 1 : line.length - 2]
+      routes.set(e.id, { d: bent(line), x: spot.x, y: spot.y + (side.has(other) ? 0 : 30), tx: last.x, ty: last.y, turn: out ? 90 : side.has(other) ? 90 : 0, quiet: true })
+    }
+    const loose = [...side].some((id) => !has(id, 'source') && !has(id, 'target'))
+    guide.band = { y: y0, name: used.length ? (loose ? 'Supporting, or not connected' : 'Supporting') : 'Not connected' }
+    h = y0 + 52 + Math.max(...[...side].map(high)) + UNDER - 8
+  }
+  return { w, h, at, routes, side, guide }
 }
 
 function arrange({ nodes, edges }: Board) {
   const home = new Map(nodes.map((n) => [n.id, projectOf(nodes, n.id)?.id]))
-  const at = new Map<string, P>(), boxes = new Map<string, P & { w: number; h: number }>(), routes = new Map<string, Route>()
+  const at = new Map<string, P>(), boxes = new Map<string, P & { w: number; h: number }>(), routes = new Map<string, Route>(), side = new Set<string>(), guides = new Map<string, Guide>()
   const rows = [...nodes.filter((n) => n.type === 'project').sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y).map((n) => n.id), undefined]
   const lanes = rows.map((id) => lane(nodes.filter((n) => n.type === 'part' && home.get(n.id) === id), edges.filter((e) => e.source !== e.target && home.get(e.source) === id && home.get(e.target) === id && [e.source, e.target].every((x) => nodes.some((n) => n.id === x && !isBox(n))))))
   const wide = Math.max(900, ...lanes.map((l) => l.w))
   let y = 0
   lanes.forEach((l, i) => {
     const id = rows[i], h = id ? Math.max(200, l.h) : l.h
-    if (id) boxes.set(id, { x: 0, y, w: wide, h })
+    if (id) { boxes.set(id, { x: 0, y, w: wide, h }); guides.set(id, l.guide) }
+    for (const x of l.side) side.add(x)
     for (const [k, p] of l.at) at.set(k, id ? p : { x: p.x, y: p.y + y })
     for (const [k, r] of l.routes) routes.set(k, { ...r, y: r.y + y, ty: r.ty + y, d: r.d.replace(/(-?[\d.e-]+) (-?[\d.e-]+)/g, (_, a, b) => `${a} ${+b + y}`) })
     y += h + GAP
   })
-  return { at, boxes, routes }
+  return { at, boxes, routes, side, guides }
 }
 
 let key = '', placed: ReturnType<typeof arrange> | undefined
@@ -88,23 +177,52 @@ let seen: { nodes?: BNode[]; edges?: BEdge[]; out?: Board } = {}
 function flowBoard(b: Board): Board {
   if (seen.out && seen.nodes === b.nodes && seen.edges === b.edges) return seen.out
   // Selecting or renaming something must not work the whole order out again.
-  const k = JSON.stringify([b.nodes.map((n) => [n.id, n.type, n.parentId, n.type === 'project' && n.position]), b.edges.map((e) => [e.id, e.source, e.target, e.data?.label, e.data?.dashed])])
+  const k = JSON.stringify([b.nodes.map((n) => [n.id, n.type, n.parentId, n.type === 'project' && n.position, n.data.kind, n.data.pattern, n.data.level]), b.edges.map((e) => [e.id, e.source, e.target, e.data?.label, e.data?.dashed])])
   if (k !== key || !placed) { placed = arrange(b); key = k }
-  const { at, boxes, routes } = placed, into = new Set(b.edges.filter((e) => !routes.get(e.id)?.back).map((e) => e.target)), out = new Set(b.edges.map((e) => e.source))
+  const { at, boxes, routes, side, guides } = placed, into = new Set(b.edges.filter((e) => !routes.get(e.id)?.back).map((e) => e.target)), out = new Set(b.edges.map((e) => e.source))
   const nodes = b.nodes.flatMap((n): BNode[] => {
     if (n.type === 'area') return []
     const r = boxes.get(n.id)
-    if (r) return [{ ...n, position: { x: r.x, y: r.y }, width: r.w, height: r.h, measured: { width: r.w, height: r.h } }]
+    if (r) return [{ ...n, position: { x: r.x, y: r.y }, width: r.w, height: r.h, measured: { width: r.w, height: r.h }, data: { ...n.data, guide: guides.get(n.id) } }]
     const area = b.nodes.find((m) => m.id === n.parentId && m.type === 'area')
-    return [{ ...n, parentId: projectOf(b.nodes, n.id)?.id, position: at.get(n.id) ?? { x: 0, y: 0 }, data: { ...n.data, place: area?.data.label, first: out.has(n.id) && !into.has(n.id) } }]
+    const big = scale[levelOf(n.data)], width = W * big, height = H * big
+    return [{ ...n, width, height, measured: { width, height }, handles: n.handles?.map((x) => ({ ...x, x: x.x * big, y: x.y * big })), parentId: projectOf(b.nodes, n.id)?.id, position: at.get(n.id) ?? { x: 0, y: 0 }, data: { ...n.data, place: area?.data.label, big, first: !side.has(n.id) && out.has(n.id) && !into.has(n.id) } }]
   })
   const result = { nodes, edges: b.edges.map((e) => ({ ...e, data: { ...e.data, route: routes.get(e.id) } })) }
   seen = { nodes: b.nodes, edges: b.edges, out: result }
   return result
 }
 
+type Seen = Board & { view: 'flow' | 'boxes'; open?: string }
+/** The component whose steps are on screen, if there is one. */
+export const opened = (s: Seen) => (s.view === 'flow' && s.open ? s.nodes.find((n) => n.id === s.open && n.data.stages?.length) : undefined)
+
+let inside: { from?: Board; id?: string; out?: Board } = {}
+/** Replaces a component by its steps, brings what it works with beside them, and leaves the rest behind. */
+function openBoard(base: Board, s: Seen, me: BNode): Board {
+  if (inside.out && inside.from === base && inside.id === me.id) return inside.out
+  const is = new Set(s.nodes.filter((n) => n.type === 'part' && n.id !== me.id).map((n) => n.id)), stages = me.data.stages!.map((g) => ({ ...g, steps: g.steps.map((x) => ({ ...x, uses: x.uses?.filter((u) => is.has(u.id)) })) }))
+  const uses = new Set(stages.flatMap((g) => g.steps.flatMap((x) => (x.uses ?? []).map((u) => u.id))))
+  const starts = [...new Set(s.edges.filter((e) => e.target === me.id && is.has(e.source) && !uses.has(e.source)).map((e) => e.source))]
+  const ends = [...new Set(s.edges.filter((e) => e.source === me.id && is.has(e.target) && !uses.has(e.target) && !starts.includes(e.target)).map((e) => e.target))]
+  const p: Panel = panel(stages, starts, ends), was = base.nodes.find((n) => n.id === me.id)!, c = abs(base.nodes, was), z = size(was)
+  const x0 = c.x + z.w / 2 - p.w / 2, y0 = c.y + z.h / 2 - p.h / 2, near = new Set([me.id, ...p.parts.keys()])
+  const nodes = base.nodes.map((n): BNode => {
+    if (n.id === me.id) return { ...n, type: 'steps', parentId: undefined, position: { x: x0, y: y0 }, width: p.w, height: p.h, measured: { width: p.w, height: p.h }, handles: [], zIndex: 200, data: { ...me.data, panel: p } }
+    const at = p.parts.get(n.id)
+    return at ? { ...n, parentId: undefined, position: { x: x0 + at.x, y: y0 + at.y }, width: W, height: H, measured: { width: W, height: H }, zIndex: 210, data: { ...n.data, big: 1, near: true, first: false } } : n
+  })
+  const out = { nodes, edges: base.edges.filter((e) => !near.has(e.source) && !near.has(e.target)) }
+  inside = { from: base, id: me.id, out }
+  return out
+}
+
 /** The board as it is on screen, in the view the person chose. */
-export const shown = (s: Board & { view: 'flow' | 'boxes' } = useBoard.getState()): Board => (s.view === 'flow' ? flowBoard(s) : s)
+export function shown(s: Seen = useBoard.getState()): Board {
+  if (s.view !== 'flow') return s
+  const base = flowBoard(s), me = opened(s)
+  return me ? openBoard(base, s, me) : base
+}
 
 let trailOf: { edges?: BEdge[]; id?: string; nodes: Set<string>; links: Set<string> } = { nodes: new Set(), links: new Set() }
 /** Everything that leads to a part, and everything that follows from it. */

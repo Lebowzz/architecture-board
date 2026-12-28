@@ -2,9 +2,10 @@
 import { create } from 'zustand'
 import type { ReactFlowInstance } from '@xyflow/react'
 import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
-import { abs, boxAt, freeSpot, isBox, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data } from './store'
+import { abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data } from './store'
 import { patternOf, patterns } from './patterns'
-import { shown } from './flow'
+import { levelOf, shown } from './flow'
+import { readStages } from './steps'
 import { useDisk, windowId } from './disk'
 import { example } from './example'
 import { picture } from './picture'
@@ -68,6 +69,7 @@ function details(a: any): Partial<Data> {
   if (a.detail !== undefined) d.detail = text(a.detail, 'detail', 300)
   if (a.notes !== undefined) d.notes = text(a.notes, 'notes')
   if (a.status !== undefined) { if (a.status !== '' && !statuses.some((s) => s.id === a.status)) throw new Refuse('status must be keep, rework, drop, new, undecided or empty.'); d.status = a.status || undefined }
+  if (a.importance !== undefined) { const l = a.importance === 'supporting' ? 'minor' : a.importance; if (l !== '' && !levels.some((x) => x.id === l)) throw new Refuse('importance must be main, normal, supporting or empty.'); d.level = l || undefined }
   if (a.pattern !== undefined) { if (a.pattern !== '' && !patternOf(a.pattern)) throw new Refuse(`pattern must be empty or one of: ${patterns.map((p) => p.id).join(', ')}.`); d.pattern = a.pattern || undefined }
   return d
 }
@@ -104,7 +106,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
       file: useDisk.getState().name,
       projects: some.filter((n) => n.type === 'project').map((n) => ({ id: n.id, name: n.data.label, color: n.data.color })),
       areas: some.filter((n) => n.type === 'area').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, in: n.parentId })),
-      components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, status: n.data.status, pattern: n.data.pattern, in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
+      components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, status: n.data.status, pattern: n.data.pattern, importance: levelOf(n.data) === 'minor' ? 'supporting' : levelOf(n.data), steps: n.data.stages?.reduce((t, s) => t + s.steps.length, 0), in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
       connections: edges.filter((e) => ids.has(e.source) || ids.has(e.target)).map((e) => ({ id: e.id, from: e.source, to: e.target, label: e.data?.label, dashed: !!e.data?.dashed })),
     }
   },
@@ -126,7 +128,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     const n = node(a.id), d = details(a)
     if (a.kind !== undefined) { if (n.type === 'project') throw new Refuse('A project has no kind.'); d.kind = kindName(a.kind, n.type === 'area') }
     if (a.color !== undefined) { if (n.type !== 'project') throw new Refuse('Only a project has its own color.'); d.color = color(a.color) }
-    if (d.pattern && n.type !== 'part') throw new Refuse('Only a component can have a pattern.')
+    if ((d.pattern || d.level) && n.type !== 'part') throw new Refuse('Only a component can have a pattern or an importance.')
     if (!Object.keys(d).length) throw new Refuse('Say what to change.')
     await show([rect(n.id)]); await toNode(n.id); await press()
     useBoard.getState().select([n.id])
@@ -190,6 +192,22 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     await toElement(document.querySelector(`[data-view="${a.view}"]`)); useBoard.getState().setView(a.view); await fit()
     return { view: a.view }
   },
+  get_steps: async (a) => ({ stages: node(a.id).data.stages ?? [] }),
+  set_steps: async (a) => {
+    const n = node(a.id); if (n.type !== 'part') throw new Refuse('Only a component can have steps.')
+    let stages; try { stages = readStages(a.stages) } catch (e) { throw new Refuse((e as Error).message) }
+    for (const s of stages) for (const x of s.steps) for (const u of x.uses ?? []) if (node(u.id).type !== 'part' || u.id === n.id) throw new Refuse(`Step ${x.id} can only use other components.`)
+    await show([rect(n.id)]); await toNode(n.id); await press()
+    useBoard.getState().patch(n.id, { stages: stages.length ? stages : undefined })
+    return { id: n.id }
+  },
+  show_steps: async (a) => {
+    if (a.id === undefined) { useBoard.getState().setOpen(); await wait(500); return {} }
+    const n = node(a.id); if (!n.data.stages?.length) throw new Refuse(`${n.data.label} has no steps yet. Add them with set_steps.`)
+    useBoard.getState().setOpen(); await show([rect(n.id)]); await toNode(n.id); await press()
+    useBoard.getState().setOpen(n.id); await wait(700)
+    return { id: n.id }
+  },
   say: async (a) => { const t = text(a.text, 'text', 400); useCursor.setState({ says: t }); await wait(Math.min(2500, 500 + t.length * 18)); return {} },
   undo: async () => { const done = useBoard.getState().past.length > 0; await toElement(document.querySelector('[data-do="undo"]')); useBoard.getState().undo(); return { done } },
   redo: async () => { const done = useBoard.getState().future.length > 0; await toElement(document.querySelector('[data-do="redo"]')); useBoard.getState().redo(); return { done } },
@@ -207,7 +225,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
 }
 const words: Record<string, string> = {
   get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', connect: 'Connecting',
-  update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', set_view: 'Changing the view', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
+  update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', set_view: 'Changing the view', get_steps: 'Reading the steps', set_steps: 'Writing the steps', show_steps: 'Opening the steps', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
   save_version: 'Saving a version', list_versions: 'Reading versions', restore_version: 'Going back to a version',
 }
 /** Fits the whole board in the window. */

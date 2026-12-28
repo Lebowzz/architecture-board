@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, SelectionMode, useReactFlow, useViewportStore } from '@xyflow/react'
 import { AreaIcon, Shape, areas, categories, kinds } from './kinds'
-import { abs, boardText, boxAt, colors, isBox, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
+import { abs, boardText, boxAt, colors, isBox, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
 import { useDisk, type Version } from './disk'
-import { Box, Link, Part } from './canvas'
+import { Box, Link, Part, Steps } from './canvas'
 import { ClaudeCursor, fit, listen, stage } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
-import { shown } from './flow'
+import { levelOf, opened, shown } from './flow'
 import { PatternIcon, patternOf, patterns } from './patterns'
 
-const nodeTypes = { part: Part, area: Box, project: Box }, edgeTypes = { link: Link }
+const nodeTypes = { part: Part, area: Box, project: Box, steps: Steps }, edgeTypes = { link: Link }
 const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'That did not work.')
 
+const projectsShown = () => shown().nodes.filter((n) => useBoard.getState().view === 'boxes' || n.type === 'project')
 /** Adds something at a point. In the Flow view the point only says which project. */
 function place(kind: string, at: { x: number; y: number }, area: boolean) {
   const S = useBoard.getState()
-  if (S.view === 'flow') S.addInto(boxAt(shown().nodes, at)?.id, kind, area)
+  if (S.view === 'flow') S.addInto(boxAt(projectsShown(), at)?.id, kind, area)
   else S.add(kind, at, area)
 }
 
@@ -50,7 +51,7 @@ function Library() {
 
 // ---- Right: details of what is selected
 function Details() {
-  const nodes = useBoard((s) => s.nodes), edges = useBoard((s) => s.edges), S = useBoard.getState()
+  const nodes = useBoard((s) => s.nodes), edges = useBoard((s) => s.edges), openId = useBoard((s) => s.open), stepId = useBoard((s) => s.step), S = useBoard.getState()
   const picked = nodes.filter((n) => n.selected), n = picked.length === 1 ? picked[0] : undefined, link = edges.find((e) => e.selected)
   const name = (id: string) => nodes.find((m) => m.id === id)?.data.label
   if (!picked.length && link) return (
@@ -59,6 +60,15 @@ function Details() {
       <label htmlFor="link-label">Label</label><input id="link-label" value={link.data?.label ?? ''} onChange={(e) => S.patchEdge(link.id, { label: e.target.value })} />
       <label className="check"><input id="link-dashed" type="checkbox" checked={!!link.data?.dashed} onChange={(e) => S.patchEdge(link.id, { dashed: e.target.checked })} />Dashed line</label>
       <div className="row"><button onClick={() => S.flip(link.id)}>Reverse direction</button><button className="danger" onClick={() => S.remove([], [link.id])}>Remove</button></div>
+    </aside>
+  )
+  const parent = nodes.find((m) => m.id === openId), step = parent?.data.stages?.flatMap((g) => g.steps).find((x) => x.id === stepId)
+  if (step && parent) return (
+    <aside className="details" aria-label="Details">
+      <h2>Step in {parent.data.label}</h2><p className="stepname">{step.name}</p>
+      {step.detail && <p>{step.detail}</p>}
+      {step.warn && <p className="warnbox"><b>Good to know</b><br />{step.warn}</p>}
+      {!!step.uses?.length && <><h3>Works with</h3><ul className="links">{step.uses.filter((u) => name(u.id)).map((u) => <li key={u.id}><button onClick={() => { S.setStep(); S.select([u.id]) }}><b>{name(u.id)}</b>{u.label ? `: ${u.label}` : ''}</button></li>)}</ul></>}
     </aside>
   )
   if (!picked.length) return null
@@ -72,12 +82,14 @@ function Details() {
         <h2>{n.type === 'project' ? 'Project' : n.type === 'area' ? 'Area' : 'Component'}</h2>
         <label htmlFor="d-name">Name</label><input id="d-name" value={n.data.label} onChange={(e) => S.patch(n.id, { label: e.target.value })} />
         {n.type === 'part' && <><label htmlFor="d-detail">Short description</label><input id="d-detail" value={n.data.detail ?? ''} onChange={(e) => S.patch(n.id, { detail: e.target.value })} /></>}
+        {!!n.data.stages?.length && openId !== n.id && <div className="row"><button className="solid" onClick={() => S.setOpen(n.id)}>Show its steps</button></div>}
         {n.type !== 'project' && <><label htmlFor="d-kind">Type</label>
           <select id="d-kind" value={n.data.kind} onChange={(e) => S.patch(n.id, { kind: e.target.value })}>
             {n.type === 'area' ? areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : categories.map((c) => <optgroup key={c.id} label={c.name}>{kinds.filter((k) => k.cat === c.id).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</optgroup>)}
           </select></>}
         {n.type === 'project' && <fieldset><legend>Color</legend><div className="swatches">{colors.map((c) => <button key={c} aria-label={`Color ${c}`} aria-pressed={n.data.color === c} style={{ background: c }} onClick={() => S.patch(n.id, { color: c })} />)}</div></fieldset>}
         {n.type === 'part' && <fieldset><legend>What happens to it</legend><div className="chips">{statuses.map((s) => <button key={s.id} className={`s-${s.id}`} aria-pressed={n.data.status === s.id} onClick={() => S.patch(n.id, { status: n.data.status === s.id ? undefined : (s.id as Status) })}>{s.name}</button>)}</div></fieldset>}
+        {n.type === 'part' && <fieldset><legend>Importance</legend><div className="chips level">{levels.map((l) => <button key={l.id} data-level={l.id} aria-pressed={levelOf(n.data) === l.id} onClick={() => S.patch(n.id, { level: l.id })}>{l.name}</button>)}</div></fieldset>}
         {n.type === 'part' && <><label htmlFor="d-pattern">Design pattern</label>
           <select id="d-pattern" value={n.data.pattern ?? ''} onChange={(e) => S.patch(n.id, { pattern: e.target.value || undefined })}>
             <option value="">None</option>{patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -165,7 +177,7 @@ function Toast() {
 
 function Find() {
   const [q, setQ] = useState(''), nodes = useBoard((s) => s.nodes), flow = useReactFlow()
-  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view }).nodes
+  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open) }).nodes
   const hits = q.trim() ? on.filter((n) => `${n.data.label} ${n.data.detail ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
   const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
   return (
@@ -191,7 +203,7 @@ function PatternBar() {
 }
 
 export function App() {
-  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), board = useMemo(() => shown({ nodes, edges, view }), [nodes, edges, view])
+  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), board = useMemo(() => shown({ nodes, edges, view, open }), [nodes, edges, view, open])
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
   const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [shelf, setShelf] = useState(() => innerWidth > 800), [dead, setDead] = useState('')
   const alt = useRef(false), started = useRef(false)
@@ -214,11 +226,19 @@ export function App() {
       else if (cmd && k === 'd') { e.preventDefault(); B.duplicate(ids) }
       else if (cmd && k === 'a') { e.preventDefault(); B.select(B.nodes.filter((n) => n.type === 'part').map((n) => n.id)) }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); B.remove(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
-      else if (e.key === 'Escape') B.setSpot()
+      else if (e.key === 'Escape') { if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else B.setSpot() }
     }
     addEventListener('keydown', key); addEventListener('keyup', key)
     return () => { removeEventListener('keydown', key); removeEventListener('keyup', key) }
   }, [])
+  // Opening a component moves the view to its steps; closing goes back to where the person was.
+  const back = useRef<{ x: number; y: number; zoom: number }>(undefined)
+  useEffect(() => {
+    if (!open) { if (back.current) void flow.setViewport(back.current, { duration: 400 }); back.current = undefined; return }
+    back.current ??= flow.getViewport()
+    const id = setTimeout(() => { const n = shown().nodes.find((m) => m.type === 'steps'); if (n) void flow.fitBounds({ ...n.position, width: n.width!, height: n.height! }, { duration: 450, padding: 0.02 }) }, 80)
+    return () => clearTimeout(id)
+  }, [open])
   const over = useCallback((_: unknown, n: BNode, all: BNode[]) => {
     if (n.type === 'project') return
     const now = useBoard.getState().nodes, me = now.find((m) => m.id === n.id)!, a = abs(now, me), s = size(me)
@@ -253,9 +273,16 @@ export function App() {
       <PatternBar />
       <div className="body">
         {shelf && !readOnly && <Library />}
-        <main className={`stage ${view} ${far ? 'far' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(shown().nodes, p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
+        <main className={`stage ${view} ${opened({ nodes, edges, view, open }) ? 'opened' : ''} ${far ? 'far' : ''}`} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
           onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); place(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
           <ReactFlow<BNode, BEdge> nodes={board.nodes} edges={board.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
+            onPaneClick={() => S.setOpen()}
+            onNodeClick={(e, n) => {
+              if (view !== 'flow' || e.shiftKey || e.ctrlKey || e.metaKey || n.type === 'steps') { if (n.type === 'steps') S.setStep(); return }
+              S.setStep()
+              if (n.data.stages?.length) S.setOpen(n.id)
+              else if (!n.data.near) S.setOpen()
+            }}
             onConnect={(c) => S.connect(c.source, c.target)}
             onConnectEnd={(e, c) => {
               // Dropping anywhere on a component counts, not only on its small dots.

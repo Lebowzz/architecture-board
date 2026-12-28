@@ -30,18 +30,21 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 
 | cmd | args | result |
 |---|---|---|
-| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color}], areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,status,pattern,in,project,from}], connections:[{id,from,to,label,dashed}] }` |
+| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color}], areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,status,pattern,importance,steps,in,project,from}], connections:[{id,from,to,label,dashed}] }` |
 | `list_kinds` | | `{ components:[{kind,name,category,hint}], areas:[{kind,name,hint}], patterns:[{pattern,name,hint}] }` |
-| `add_component` | `kind, name, detail?, notes?, status?, pattern?, in?` (box id) | `{ id }` |
+| `add_component` | `kind, name, detail?, notes?, status?, pattern?, importance?, in?` (box id) | `{ id }` |
 | `add_area` | `kind, name, in?` | `{ id }` |
 | `add_project` | `name, color?` (`#rrggbb`) | `{ id }` |
-| `update` | `id, name?, detail?, notes?, status?, pattern?, kind?, color?` | `{ id }` |
+| `update` | `id, name?, detail?, notes?, status?, pattern?, importance?, kind?, color?` | `{ id }` |
 | `move` | `ids[], to` (box id), `copy?` | `{ ids[] }` (new ids when copied) |
 | `connect` | `from, to, label?, dashed?` | `{ id }` |
 | `update_connection` | `id, label?, dashed?, flip?` | `{ id }` |
 | `remove` | `ids[]` (components, boxes or connections; a box takes its contents along) | `{ removed }` |
 | `focus` | `ids[]` (empty = whole board) | `{}` |
 | `set_view` | `view` (`flow` or `boxes`) | `{ view }` |
+| `get_steps` | `id` | `{ stages }` |
+| `set_steps` | `id, stages:[{name, loop?, steps:[{id,name,kind,detail?,warn?,next?:[{to,label?}],uses?:[{id,label?}]}]}]` | `{ id }` |
+| `show_steps` | `id?` (none closes it) | `{ id }` |
 | `say` | `text` (shown beside the cursor) | `{}` |
 | `undo`, `redo` | | `{ done: boolean }` |
 | `screenshot` | `project?` (id) | `{ png: "<base64>", width, height }` |
@@ -54,6 +57,7 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 
 ## Details
 
+- `importance` is `main`, `normal`, `supporting`, or `""` to let the kind decide.
 - Without `in`, a new component or area goes on the open canvas, to the right of everything.
 - `undo` steps back through all changes made in the window, the person's as well as Claude's.
 - `new_file` opens the new board and refuses a name that is taken.

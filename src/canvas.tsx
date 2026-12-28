@@ -2,7 +2,8 @@ import { Fragment, memo, type CSSProperties } from 'react'
 import { EdgeLabelRenderer, Handle, NodeResizer, Position, getBezierPath, useInternalNode, useViewportStore, type EdgeProps, type NodeProps } from '@xyflow/react'
 import { AreaIcon, H, Shape, W, kindOf } from './kinds'
 import { PatternIcon, patternOf } from './patterns'
-import { trail } from './flow'
+import { opened, trail } from './flow'
+import { SH, SW, type StepKind } from './steps'
 import { statuses, useBoard, type BEdge, type BNode } from './store'
 
 /** Lets long names like get_query_guide break after the underscore. */
@@ -11,6 +12,7 @@ const Breakable = ({ text }: { text: string }) => text.split(/(?<=[_/.])/).map((
 /** What to keep bright: the selected component or link and everything it touches. In the Flow view, everything before and after it. */
 export function useDim(id: string, edge = false) {
   return useBoard((s) => {
+    if (opened(s)) return true
     const parts = s.nodes.filter((n) => n.selected && n.type === 'part'), link = s.edges.find((e) => e.selected)
     if (!parts.length && !link && s.spot) {
       const has = (n: string) => s.nodes.some((m) => m.id === n && m.data.pattern === s.spot), e = edge && s.edges.find((x) => x.id === id)
@@ -26,15 +28,17 @@ export function useDim(id: string, edge = false) {
 }
 
 export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
-  const kind = kindOf(data.kind), dim = useDim(id), pattern = patternOf(data.pattern), [t, r, b, l] = kind.pad
+  const kind = kindOf(data.kind), far = useDim(id), dim = far && !data.near, pattern = patternOf(data.pattern), [t, r, b, l] = kind.pad
   const word = Math.max(...data.label.split(/[\s_/.-]+/).map((w) => w.length), 1), room = (W - l - r) / (word * 0.6)
   const style = { padding: `${t}px ${r}px ${b}px ${l}px`, textAlign: kind.align ?? 'center', '--near': `${Math.min(15, Math.max(10, room))}px`, '--far': `${Math.min(21, Math.max(12, room))}px` } as CSSProperties
+  const big = data.big && data.big !== 1 ? { transform: `scale(${data.big})`, transformOrigin: '0 0' } : undefined
   return (
-    <div className={`part c-${kind.cat} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data.status === 'drop' ? 'dropped' : ''} ${pattern ? 'patterned' : ''}`} title={data.notes || undefined}>
+    <div className={`part c-${kind.cat} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data.status === 'drop' ? 'dropped' : ''} ${pattern ? 'patterned' : ''} ${data.level === 'main' ? 'main' : ''}`} style={big} title={data.notes || undefined}>
       <Shape kind={kind} />
       <div className="words" style={style}><b><Breakable text={data.label} /></b>{data.detail && <small>{data.detail}</small>}</div>
       {data.status && <span className={`status s-${data.status}`}>{statuses.find((s) => s.id === data.status)!.name}</span>}
       {pattern && <span className="pattern" title={pattern.hint}><PatternIcon id={pattern.id} />{pattern.name}</span>}
+      {!!data.stages?.length && !data.near && <span className={`inside ${data.status ? 'beside' : ''}`}>{data.stages.reduce((n, s) => n + s.steps.length, 0)} steps</span>}
       {data.first && <span className="first">Start</span>}
       {data.place && <span className="place">{data.place}</span>}
       {data.from && <span className="from" style={{ background: data.fromColor }}>from {data.from}</span>}
@@ -52,16 +56,45 @@ export const Box = memo(({ id, type, data, selected }: NodeProps<BNode>) => {
   return (
     <div className={`box ${type} a-${data.kind} ${selected ? 'on' : ''} ${over ? 'over' : ''}`} style={style}>
       <NodeResizer isVisible={!!selected && !locked} minWidth={230} minHeight={110} onResizeStart={() => useBoard.getState().remember()} />
+      {data.guide && <div className="guide" aria-hidden="true">
+        {data.guide.columns.map((c, i) => <div key={i} className="column" style={{ left: c.x, width: c.w, bottom: data.guide!.band ? `calc(100% - ${data.guide!.band.y}px)` : 0 }}><b>{c.name}</b></div>)}
+        {data.guide.band && <div className="band" style={{ top: data.guide.band.y }}><b>{data.guide.band.name}</b></div>}
+      </div>}
       <div className="boxhead">{!isProject && <AreaIcon id={data.kind} />}<span>{data.label}</span></div>
       {empty && <p className="hint">Drag components here from the left, or from another project.</p>}
     </div>
   )
 })
 
+const stepIcon: Record<StepKind, string> = {
+  trigger: 'M11 2L4 11h5l-1 7 7-9h-5z', action: 'M4 5h12M4 10h12M4 15h7', ai: 'M10 2l2 6 6 2-6 2-2 6-2-6-6-2 6-2z', data: 'M3 5c0-3 14-3 14 0v10c0 3-14 3-14 0zM3 5c0 3 14 3 14 0', decision: 'M10 2l8 8-8 8-8-8z', message: 'M2 4h16v12H2zM2 4l8 7 8-7', end: 'M4 4h12v12H4z',
+}
+const stepCat: Record<StepKind, string> = { trigger: 'people', action: 'compute', ai: 'ai', data: 'data', decision: 'notes', message: 'messaging', end: 'operate' }
+
+/** An opened component: its steps in place of itself, wired to the parts they use. */
+export const Steps = memo(({ id, data }: NodeProps<BNode>) => {
+  const p = data.panel!, step = useBoard((s) => s.step), parts = useBoard((s) => s.nodes), S = useBoard.getState()
+  const chosen = parts.find((n) => n.selected && n.id !== id && p.parts.has(n.id))?.id, cat = (x?: string) => kindOf(parts.find((n) => n.id === x)?.data.kind ?? '').cat
+  const lit = (w: { part?: string; step?: string }) => !!w.part && (step ? w.step === step : chosen === w.part), quiet = step || chosen
+  return (
+    <div className="steps" style={{ width: p.w, height: p.h }}>
+      <header><b>{data.label}</b><span>{data.detail ? `${data.detail}. ` : ''}Click a step to see what it does.</span><button onClick={(e) => { e.stopPropagation(); S.setOpen() }}>Close</button></header>
+      {p.rows.map((r, i) => <div key={i} className={`stagebox ${r.loop ? 'loop' : ''}`} style={{ left: r.x, top: r.y, width: r.w, height: r.h }}><b>{i + 1}. {r.name}</b></div>)}
+      <svg width={p.w} height={p.h} aria-hidden="true">{p.wires.map((w, i) => <g key={i} className={`wire ${w.part ? `out c-${cat(w.part)}` : ''} ${w.loop ? 'again' : ''} ${lit(w) ? 'lit' : quiet && w.part ? 'quiet' : ''}`}><path d={w.d} /><path className="end" d="M0 0L-10 -5L-10 5Z" transform={`translate(${w.tip.x} ${w.tip.y}) rotate(${w.tip.turn})`} /></g>)}</svg>
+      {p.wires.map((w, i) => w.label && <span key={i} className="linklabel" style={{ transform: `translate(-50%,-50%) translate(${w.label.x}px,${w.label.y}px)` }}>{w.label.text}</span>)}
+      {p.steps.map((s) => (
+        <button key={s.id} data-step={s.id} className={`step k-${s.kind} c-${stepCat[s.kind]} ${chosen && !s.uses?.some((u) => u.id === chosen) ? 'faded' : ''}`} aria-pressed={step === s.id} style={{ left: s.x, top: s.y, width: SW, height: SH }} onClick={(e) => { e.stopPropagation(); S.select([]); S.setStep(step === s.id ? undefined : s.id) }}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d={stepIcon[s.kind]} /></svg><span><b>{s.name}</b>{s.detail && <small>{s.detail}</small>}</span>{s.warn && <i title={s.warn}>!</i>}
+        </button>
+      ))}
+    </div>
+  )
+})
+
 type Side = Position
-const mid = (n: { x: number; y: number }, s: Side) => ({
-  x: n.x + (s === Position.Left ? 0 : s === Position.Right ? W : W / 2),
-  y: n.y + (s === Position.Top ? 0 : s === Position.Bottom ? H : H / 2),
+const mid = (n: { x: number; y: number }, s: Side, k = 1) => ({
+  x: n.x + (s === Position.Left ? 0 : s === Position.Right ? W : W / 2) * k,
+  y: n.y + (s === Position.Top ? 0 : s === Position.Bottom ? H : H / 2) * k,
 })
 /** Picks the sides that face each other, and goes around when something would sit in between. */
 function sides(a: { x: number; y: number }, b: { x: number; y: number }): [Side, Side] {
@@ -78,7 +111,7 @@ export const Link = memo(({ id, source, target, data, selected }: EdgeProps<BEdg
   const a = useInternalNode<BNode>(source), b = useInternalNode<BNode>(target), dim = useDim(id, true)
   if (!a || !b) return null
   const pa = a.internals.positionAbsolute, pb = b.internals.positionAbsolute, [sa, sb] = sides(pa, pb)
-  const s = mid(pa, sa), t = mid(pb, sb)
+  const s = mid(pa, sa, a.data.big), t = mid(pb, sb, b.data.big)
   /** A short gap has no room for the words; they show once the link or one of its ends is selected. */
   const tight = sa === Position.Right !== (sb === Position.Right) && Math.abs(t.x - s.x) < (data?.label?.length ?? 0) * 6.5 + 26
   // Both ends on the same side: loop around with a clear bulge.
@@ -90,9 +123,9 @@ export const Link = memo(({ id, source, target, data, selected }: EdgeProps<BEdg
   return (
     <>
       <path d={path} className="react-flow__edge-interaction" fill="none" stroke="transparent" strokeWidth={18} />
-      <path d={path} className={`link ${lit ? 'lit' : ''} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data?.dashed ? 'dashed' : ''}`} />
-      <path d="M0 0L-11 -5.500L-11 5.500Z" transform={`${route ? `translate(${route.tx} ${route.ty}) rotate(${route.back ? 180 : 0})` : `translate(${t.x} ${t.y}) rotate(${turn[sb]})`}`} className={`tip ${lit ? 'lit' : ''} ${selected ? 'on' : ''} ${dim ? 'dim' : ''}`} />
-      {data?.label && (route || !tight || lit) && <EdgeLabelRenderer><span className={`linklabel ${selected ? 'on' : ''} ${dim ? 'dim' : ''}`} style={{ transform: `translate(-50%,-50%) translate(${x}px,${y}px)` }}>{data.label}</span></EdgeLabelRenderer>}
+      <path d={path} className={`link ${lit ? 'lit' : ''} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data?.dashed ? 'dashed' : ''} ${route?.quiet ? 'quiet' : ''}`} />
+      <path d="M0 0L-11 -5.500L-11 5.500Z" transform={`${route ? `translate(${route.tx} ${route.ty}) rotate(${route.turn})` : `translate(${t.x} ${t.y}) rotate(${turn[sb]})`}`} className={`tip ${route?.quiet ? 'quiet' : ''} ${lit ? 'lit' : ''} ${selected ? 'on' : ''} ${dim ? 'dim' : ''}`} />
+      {data?.label && ((route ? !route.quiet : !tight) || lit) && <EdgeLabelRenderer><span className={`linklabel ${selected ? 'on' : ''} ${dim ? 'dim' : ''}`} style={{ transform: `translate(-50%,-50%) translate(${x}px,${y}px)` }}>{data.label}</span></EdgeLabelRenderer>}
     </>
   )
 })

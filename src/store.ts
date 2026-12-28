@@ -2,21 +2,28 @@ import { create } from 'zustand'
 import { Position, type Edge, type Node, type OnEdgesChange, type OnNodesChange, type XYPosition } from '@xyflow/react'
 import { H, W, areas, kindOf } from './kinds'
 import { patternOf } from './patterns'
-import type { Route } from './flow'
+import { readStages, type Panel, type Stage } from './steps'
+import type { Guide, Route } from './flow'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
   { id: 'keep', name: 'Keep' }, { id: 'rework', name: 'Rework' }, { id: 'drop', name: 'Drop' },
   { id: 'new', name: 'New' }, { id: 'undecided', name: 'Undecided' },
 ]
+/** How much a part matters. Without one, the kind decides. */
+export type Level = 'main' | 'normal' | 'minor'
+export const levels: { id: Level; name: string }[] = [{ id: 'main', name: 'Main' }, { id: 'normal', name: 'Normal' }, { id: 'minor', name: 'Supporting' }]
 export type Data = {
   kind: string; label: string; detail?: string; notes?: string; status?: Status; color?: string
   /** Design pattern, one of patterns.tsx */
   pattern?: string
+  level?: Level
+  /** The steps inside it, for a workflow */
+  stages?: Stage[]
   /** The project a component came from, once it has left it */
   from?: string; fromColor?: string
   /** Only in the Flow view, never saved: the area it is in, and whether nothing comes before it */
-  place?: string; first?: boolean
+  place?: string; first?: boolean; big?: number; guide?: Guide; near?: boolean; panel?: Panel
 }
 export type BNode = Node<Data>
 export type BEdge = Edge<{ label?: string; dashed?: boolean; /** Only in the Flow view, never saved */ route?: Route }>
@@ -154,7 +161,7 @@ export function parseBoard(text: string): Board {
     const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined)
     const node = make(n.type, {
       kind, label: str(d.label) ?? 'Untitled', detail: str(d.detail), notes: str(d.notes), from: str(d.from), fromColor: hex(d.fromColor),
-      color: hex(d.color) ?? (n.type === 'project' ? colors[0] : undefined), status: statuses.find((s) => s.id === d.status)?.id, pattern: n.type === 'part' ? patternOf(d.pattern)?.id : undefined,
+      color: hex(d.color) ?? (n.type === 'project' ? colors[0] : undefined), status: statuses.find((s) => s.id === d.status)?.id, pattern: n.type === 'part' ? patternOf(d.pattern)?.id : undefined, level: n.type === 'part' ? levels.find((l) => l.id === d.level)?.id : undefined, stages: n.type === 'part' && d.stages !== undefined ? readStages(d.stages) : undefined,
     }, { x: num(n.position?.x, 0), y: num(n.position?.y, 0) }, { id: n.id, parentId: str(n.parentId) })
     if (n.type !== 'part') { node.width = num(n.width, node.width!); node.height = num(n.height, node.height!) }
     return node
@@ -182,6 +189,10 @@ type State = Board & {
   setView(v: View): void
   /** The pattern being pointed out */
   spot?: string
+  /** The component whose steps are shown, and the step being looked at */
+  open?: string; step?: string
+  setOpen(id?: string): void
+  setStep(id?: string): void
   setSpot(id?: string): void
   past: Board[]; future: Board[]; mode: 'move' | 'copy'; dropOn?: string; toast?: { text: string; undo?: boolean; n: number }; readOnly?: boolean; by: 'You' | 'Claude'
   onNodesChange: OnNodesChange<BNode>
@@ -220,8 +231,10 @@ export const useBoard = create<State>((set, get) => {
   const only = (nodes: BNode[], ids: Set<string>) => nodes.map((n) => (!!n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) }))
   return {
     nodes: [], edges: [], past: [], future: [], mode: 'move', by: 'You', view: savedView(),
+    setOpen: (open) => { if (open && get().view !== 'flow') get().setView('flow'); set({ open, step: undefined, spot: undefined }) },
+    setStep: (step) => set({ step }),
     setSpot: (spot) => { get().select([]); set({ spot }) },
-    setView: (view) => { try { localStorage.setItem('view', view) } catch { /* fine */ } set({ view, dropOn: undefined }) },
+    setView: (view) => { try { localStorage.setItem('view', view) } catch { /* fine */ } set({ view, dropOn: undefined, open: undefined, step: undefined }) },
     onNodesChange: (c) => set((s) => ({ nodes: c.applyTo(s.nodes) })),
     onEdgesChange: (c) => set((s) => ({ edges: c.applyTo(s.edges) })),
     remember,
@@ -338,7 +351,7 @@ export const useBoard = create<State>((set, get) => {
       for (const p of new Set(chosen.map((n) => n.parentId))) nodes = grow(nodes, p)
       set({ nodes: sorted(nodes), edges: [...board.edges, ...c.edges] })
     },
-    show: (b) => { lastPatch = ''; set({ ...b, past: [], future: [], toast: undefined, spot: undefined }) },
+    show: (b) => { lastPatch = ''; set({ ...b, past: [], future: [], toast: undefined, spot: undefined, open: undefined, step: undefined }) },
     replace: (b, text) => { remember(); set({ ...b }); get().say(text, true) },
   }
 })
