@@ -94,7 +94,7 @@ fieldset { margin-top: 14px } .mode { margin: 0 }
 /* Flow view */
 .first, .place { position: absolute; font-size: 12px; line-height: 1 } .first { top: -9px; left: 4px; background: var(--go); color: var(--on-go); font-weight: 700; padding: 4px 7px; border-radius: 6px }
 .place { top: calc(100% + 5px); left: -8px; right: -8px; text-align: center; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2 } .flow .from { bottom: -40px } .flow .patterned .from { bottom: -52px } .far:not(.shooting) .place { display: none }
-.flow .link:not(.quiet) { opacity: .85 } .flow .link.dim { opacity: .1 } .flow .boxhead { cursor: default }
+.flow .link:not(.quiet) { opacity: .85 } .flow .link.dim { opacity: .1 } .flow .boxhead { cursor: grab }
 
 .react-flow__node.dragging .part { filter: drop-shadow(0 10px 12px #0005) }
 
@@ -155,3 +155,5 @@ dialog.libraries { width: min(980px, calc(100% - 32px)) } .libraries h2 { font-s
 .libraries .pick > ul button { display: block; width: 100%; text-align: left; white-space: normal; padding: 10px 12px; margin-bottom: 6px } .libraries small { display: block; font-size: 13px; font-weight: 400; opacity: .8 } .libraries button[aria-pressed="true"] small { color: inherit; opacity: .85 } .library > [data-do="libraries"] { margin: 12px 12px 10px; flex: none } .libraries .row { justify-content: flex-end }
 .runs section + section { margin-top: 16px } .runs h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 15px } .runs h3 .areaicon { width: 24px; height: 20px } .runs ul { list-style: none; margin: 0; padding: 0 0 0 12px; border-left: 2px solid var(--soft); display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px 14px } .runs li { display: flex; align-items: center; gap: 10px } .runs .shape { position: static; width: 52px; height: 30px; flex: none }
 @media (max-width: 760px) { .libraries .pick { grid-template-columns: 1fr; height: 60vh } }
+.project.lifted { opacity: .45 } .project.slot-before::after, .project.slot-after::after { content: ''; position: absolute; left: 0; right: 0; height: calc(12px * var(--up)); border-radius: 20px; background: #f5a800; z-index: 5 } .slot-before.project::after { top: -76px } .slot-after.project::after { bottom: -40px }
+.across .project.slot-before::after, .across .project.slot-after::after { top: 0; bottom: 0; left: auto; right: auto; width: calc(12px * var(--up)); height: auto } .across .slot-before.project::after { left: -44px } .across .slot-after.project::after { right: -44px }

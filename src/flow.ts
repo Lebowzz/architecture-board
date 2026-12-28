@@ -5,7 +5,7 @@ import { H, W } from './kinds'
 import { bent, type P } from './lines'
 import { panel, type Panel } from './steps'
 import { structure } from './structure'
-import { abs, isBox, projectOf, size, useBoard, type BEdge, type BNode, type Board, type Data, type Level, type View } from './store'
+import { inOrder, abs, isBox, projectOf, size, useBoard, type BEdge, type BNode, type Board, type Data, type Level, type View } from './store'
 
 /** A drawn line: its path, where its label goes, and where its arrow points. Quiet lines go to supporting parts. */
 export type Route = { d: string; x: number; y: number; tx: number; ty: number; turn: number; back?: boolean; quiet?: boolean }
@@ -155,46 +155,47 @@ function lane(parts: BNode[], all: BEdge[]): Lane {
   return { w, h, at, routes, side, guide }
 }
 
-function arrange({ nodes, edges }: Board) {
+function arrange({ nodes, edges }: Board, across: boolean) {
   const home = new Map(nodes.map((n) => [n.id, projectOf(nodes, n.id)?.id]))
   const at = new Map<string, P>(), boxes = new Map<string, P & { w: number; h: number }>(), routes = new Map<string, Route>(), side = new Set<string>(), guides = new Map<string, Guide>()
-  const rows = [...nodes.filter((n) => n.type === 'project').sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y).map((n) => n.id), undefined]
+  const rows = [...inOrder(nodes).map((n) => n.id), undefined]
   const lanes = rows.map((id) => lane(nodes.filter((n) => n.type === 'part' && home.get(n.id) === id), edges.filter((e) => e.source !== e.target && home.get(e.source) === id && home.get(e.target) === id && [e.source, e.target].every((x) => nodes.some((n) => n.id === x && !isBox(n))))))
-  const wide = Math.max(900, ...lanes.map((l) => l.w))
-  let y = 0
+  // Of the same width below each other, and of the same height beside each other.
+  const wide = Math.max(900, ...lanes.map((l) => l.w)), tall = Math.max(200, ...lanes.map((l) => l.h))
+  let x = 0, y = 0
   lanes.forEach((l, i) => {
-    const id = rows[i], h = id ? Math.max(200, l.h) : l.h
-    if (id) { boxes.set(id, { x: 0, y, w: wide, h }); guides.set(id, l.guide) }
-    for (const x of l.side) side.add(x)
-    for (const [k, p] of l.at) at.set(k, id ? p : { x: p.x, y: p.y + y })
-    for (const [k, r] of l.routes) routes.set(k, { ...r, y: r.y + y, ty: r.ty + y, d: r.d.replace(/(-?[\d.e-]+) (-?[\d.e-]+)/g, (_, a, b) => `${a} ${+b + y}`) })
-    y += h + GAP
+    const id = rows[i], h = id ? (across ? tall : Math.max(200, l.h)) : l.h, w = across ? Math.max(500, l.w) : wide
+    if (id) { boxes.set(id, { x, y, w, h }); guides.set(id, l.guide) }
+    for (const s of l.side) side.add(s)
+    for (const [k, p] of l.at) at.set(k, id ? p : { x: p.x + x, y: p.y + y })
+    for (const [k, r] of l.routes) routes.set(k, { ...r, x: r.x + x, y: r.y + y, tx: r.tx + x, ty: r.ty + y, d: r.d.replace(/(-?[\d.e-]+) (-?[\d.e-]+)/g, (_, a, b) => `${+a + x} ${+b + y}`) })
+    if (across) x += w + GAP; else y += h + GAP
   })
   return { at, boxes, routes, side, guides }
 }
 
 let key = '', placed: ReturnType<typeof arrange> | undefined
-let seen: { nodes?: BNode[]; edges?: BEdge[]; out?: Board } = {}
-function flowBoard(b: Board): Board {
-  if (seen.out && seen.nodes === b.nodes && seen.edges === b.edges) return seen.out
+let seen: { nodes?: BNode[]; edges?: BEdge[]; across?: boolean; out?: Board } = {}
+function flowBoard(b: Board, across: boolean): Board {
+  if (seen.out && seen.across === across && seen.nodes === b.nodes && seen.edges === b.edges) return seen.out
   // Selecting or renaming something must not work the whole order out again.
-  const k = JSON.stringify([b.nodes.map((n) => [n.id, n.type, n.parentId, n.type === 'project' && n.position, n.data.kind, n.data.pattern, n.data.level]), b.edges.map((e) => [e.id, e.source, e.target, e.data?.label, e.data?.dashed])])
-  if (k !== key || !placed) { placed = arrange(b); key = k }
+  const k = JSON.stringify([across, b.nodes.map((n) => [n.id, n.type, n.parentId, n.type === 'project' && [n.position, n.data.order], n.data.kind, n.data.pattern, n.data.level]), b.edges.map((e) => [e.id, e.source, e.target, e.data?.label, e.data?.dashed])])
+  if (k !== key || !placed) { placed = arrange(b, across); key = k }
   const { at, boxes, routes, side, guides } = placed, into = new Set(b.edges.filter((e) => !routes.get(e.id)?.back).map((e) => e.target)), out = new Set(b.edges.map((e) => e.source))
   const nodes = b.nodes.flatMap((n): BNode[] => {
     if (n.type === 'area') return []
     const r = boxes.get(n.id)
-    if (r) return [{ ...n, draggable: false, position: { x: r.x, y: r.y }, width: r.w, height: r.h, measured: { width: r.w, height: r.h }, data: { ...n.data, guide: guides.get(n.id) } }]
+    if (r) return [{ ...n, position: { x: r.x, y: r.y }, width: r.w, height: r.h, measured: { width: r.w, height: r.h }, data: { ...n.data, guide: guides.get(n.id) } }]
     const area = b.nodes.find((m) => m.id === n.parentId && m.type === 'area')
     const big = scale[levelOf(n.data)], width = W * big, height = H * big
     return [{ ...n, width, height, measured: { width, height }, handles: n.handles?.map((x) => ({ ...x, x: x.x * big, y: x.y * big })), parentId: projectOf(b.nodes, n.id)?.id, position: at.get(n.id) ?? { x: 0, y: 0 }, data: { ...n.data, place: area?.data.label, big, first: !side.has(n.id) && out.has(n.id) && !into.has(n.id) } }]
   })
   const result = { nodes, edges: b.edges.map((e) => ({ ...e, data: { ...e.data, route: routes.get(e.id) } })) }
-  seen = { nodes: b.nodes, edges: b.edges, out: result }
+  seen = { nodes: b.nodes, edges: b.edges, across, out: result }
   return result
 }
 
-type Seen = Board & { view: View; open?: string; plain?: boolean }
+type Seen = Board & { view: View; open?: string; plain?: boolean; across?: boolean }
 /** The component whose steps are on screen, if there is one. */
 export const opened = (s: Seen) => (s.view === 'flow' && s.open ? s.nodes.find((n) => n.id === s.open && n.data.stages?.length) : undefined)
 
@@ -224,7 +225,7 @@ export const graph = (s: Seen): Board => (s.plain && s.view === 'flow' ? structu
 /** The board as it is on screen, in the view the person chose. */
 export function shown(s: Seen = useBoard.getState()): Board {
   if (s.view === 'boxes') return s
-  const base = flowBoard(graph(s)), me = opened(s)
+  const base = flowBoard(graph(s), !!s.across), me = opened(s)
   return me ? openBoard(base, s, me) : base
 }
 

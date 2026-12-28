@@ -36,6 +36,8 @@ The app looks on GitHub for a newer version when a window opens, every hour afte
 | See where things run, and arrange them | Choose Boxes at the top. In any view, click a component to see what it **runs in**, or a resource to see what is **inside it** |
 | Copy it to another project | Drag it onto that project. Drop it on a component there to connect it after that one. Hold Alt, or choose Move at the top, to take the original out instead |
 | Take everything that follows it too | In Flow, choose **With what follows** at the top, then drag. What the other project already has, under the same name and type, is used again. When you move, anything others still use is copied, so nothing breaks |
+| Change the order of the projects | In Flow, drag a project by its name, or click the name and use the buttons on the right. Boxes keeps its own places |
+| See projects next to each other | In Flow, choose **Side by side** at the top, or **Stacked** for one below the other |
 | See only the structure | In Flow, choose **Structure only**. Tools, code and details are left out. What runs inside a host or cloud is shown as that one resource |
 | Start from a popular library | Choose **Start from a library** on the left. LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK and Microsoft Agent Framework are ready, with what runs in which resource and what is inside |
 | Start a new architecture from an old one | Click the project's name, then choose **Structure only** or **Everything** under Start a new project from this one |

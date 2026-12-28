@@ -58,7 +58,7 @@ export function paste(board: Board, clip: Clip, o: { at?: { x: number; y: number
     for (let i = 1; names.has(label); i++) label = `${old.label} copy${i > 1 ? ` ${i}` : ''}`
     const color = used.has(old.color) ? colors.find((c) => !used.has(c)) ?? old.color : old.color
     names.add(label); used.add(color); fresh.delete(map.get(id)!)
-    nodes = nodes.map((n) => (n.id === map.get(id) ? { ...n, position: { x, y: 0 }, data: { ...n.data, label, color } } : n))
+    nodes = nodes.map((n) => (n.id === map.get(id) ? { ...n, position: { x, y: 0 }, data: { ...n.data, order: undefined, label, color } } : n))
   }
   if (loose.length && (o.at || !goal)) {
     // Kept in the arrangement it had, clear of what is already exactly there.

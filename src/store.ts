@@ -24,6 +24,8 @@ export type Data = {
   level?: Level
   /** The steps inside it, for a workflow */
   stages?: Stage[]
+  /** Of a project: its place among the projects in Flow and Services. Without one, Boxes decides, left to right. */
+  order?: number
   /** The project a component came from, once it has left it */
   from?: string; fromColor?: string
   /** Only in the Flow view, never saved: the area it is in, and whether nothing comes before it */
@@ -61,6 +63,8 @@ export function withInside(nodes: BNode[], ids: Iterable<string>): Set<string> {
   }
   return out
 }
+/** The projects in the order they are shown. */
+export const inOrder = (nodes: BNode[]) => nodes.filter((n) => n.type === 'project').sort((a, b) => (a.data.order ?? 1e6) - (b.data.order ?? 1e6) || a.position.x - b.position.x || a.position.y - b.position.y)
 /** React Flow needs a parent to come before what is inside it. */
 function sorted(nodes: BNode[]): BNode[] {
   const out: BNode[] = []
@@ -164,7 +168,7 @@ export function parseBoard(text: string): Board {
     const kind = n.type === 'part' ? kindOf(d.kind).id : n.type === 'area' ? (areas.some((a) => a.id === d.kind) ? d.kind : 'zone') : 'project'
     const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined)
     const node = make(n.type, {
-      kind, label: str(d.label) ?? 'Untitled', detail: str(d.detail), notes: str(d.notes), from: str(d.from), fromColor: hex(d.fromColor),
+      kind, order: n.type === 'project' && Number.isFinite(d.order) ? d.order : undefined, label: str(d.label) ?? 'Untitled', detail: str(d.detail), notes: str(d.notes), from: str(d.from), fromColor: hex(d.fromColor),
       color: hex(d.color) ?? (n.type === 'project' ? colors[0] : undefined), status: statuses.find((s) => s.id === d.status)?.id, pattern: n.type === 'part' ? patternOf(d.pattern)?.id : undefined, level: n.type === 'part' ? levels.find((l) => l.id === d.level)?.id : undefined, stages: n.type === 'part' && d.stages !== undefined ? readStages(d.stages) : undefined,
     }, { x: num(n.position?.x, 0), y: num(n.position?.y, 0) }, { id: n.id, parentId: str(n.parentId) })
     if (n.type !== 'part') { node.width = num(n.width, node.width!); node.height = num(n.height, node.height!) }
@@ -207,11 +211,16 @@ type State = Board & {
   /** Only the resources are shown, without tools, code and details */
   plain: boolean
   setPlain(on: boolean): void
+  /** Flow shows the projects side by side instead of one below the other */
+  across: boolean
+  setAcross(on: boolean): void
+  /** Puts a project before another one, or last */
+  reorder(id: string, before?: string): void
   /** What dragging to another project takes: also what follows, and in the structure view also the tools inside */
   follow: boolean; tools: boolean
   setTake(t: { follow?: boolean; tools?: boolean }): void
   /** Being dragged to another project in the Flow view */
-  held?: { ids: string[]; lead: string; x: number; y: number; to?: string; after?: string }
+  held?: { ids: string[]; lead: string; x: number; y: number; to?: string; after?: string; /** A project being dragged to another place: beside which one */ slot?: { id: string; end: 'before' | 'after' } | null }
   setHeld(h?: State['held']): void
   carry(o: Carry): string[]
   /** Starts a new project from another one */
@@ -263,6 +272,15 @@ export const useBoard = create<State>((set, get) => {
   return {
     nodes: [], edges: [], past: [], future: [], mode: remembered('mode') === 'move' ? 'move' : 'copy', by: 'You', view: savedView(), plain: remembered('plain') === 'yes', follow: remembered('follow') === 'yes', tools: false,
     setPlain: (plain) => { keep('plain', plain ? 'yes' : 'no'); get().select([]); set({ plain, open: undefined, step: undefined, spot: undefined, listed: false }) },
+    across: remembered('across') === 'yes',
+    setAcross: (across) => { keep('across', across ? 'yes' : 'no'); set({ across }) },
+    reorder: (id, before) => {
+      const { nodes } = now(), was = inOrder(nodes).map((n) => n.id), next = was.filter((x) => x !== id), i = before ? next.indexOf(before) : next.length
+      next.splice(i < 0 ? next.length : i, 0, id)
+      if (next.join() === was.join()) return
+      remember()
+      set({ nodes: nodes.map((n) => (n.type === 'project' ? { ...n, data: { ...n.data, order: next.indexOf(n.id) } } : n)) })
+    },
     setTake: (t) => { if (t.follow !== undefined) keep('follow', t.follow ? 'yes' : 'no'); set(t) },
     setHeld: (held) => set({ held }),
     setOpen: (open) => {
@@ -407,7 +425,7 @@ export const useBoard = create<State>((set, get) => {
         nodes = done.nodes; edges = done.edges
       } else {
         const c = clone(board, new Set([id])); made = c.map.get(id)!
-        nodes = [...board.nodes, ...c.nodes.map((n) => (n.id === made ? { ...n, position: { x, y: 0 }, data: { ...n.data, label, color } } : n))]; edges = [...edges, ...c.edges]
+        nodes = [...board.nodes, ...c.nodes.map((n) => (n.id === made ? { ...n, position: { x, y: 0 }, data: { ...n.data, order: undefined, label, color } } : n))]; edges = [...edges, ...c.edges]
       }
       const inside = withInside(nodes, [made])
       set({ nodes: only(sorted(nodes.map((n) => (inside.has(n.id) && n.data.from ? { ...n, data: { ...n.data, from: undefined, fromColor: undefined } } : n))), new Set([made])), edges })

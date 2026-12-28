@@ -14,7 +14,7 @@ export function useDim(id: string, edge = false) {
   return useBoard((full) => {
     if (opened(full)) return true
     const s = { ...full, ...graph(full) }, link = s.edges.find((e) => e.selected)
-    if (full.held) {
+    if (full.held && full.held.slot === undefined) {
       const bright = (n: string) => full.held!.ids.includes(n) || projectOf(full.nodes, n)?.id === full.held!.to, e = edge && s.edges.find((x) => x.id === id)
       return e ? !bright(e.source) || !bright(e.target) : !bright(id)
     }
@@ -56,10 +56,11 @@ const zoomOf = (s: { transform: [number, number, number] }) => Math.round(s.tran
 
 export const Box = memo(({ id, type, data, selected }: NodeProps<BNode>) => {
   const isProject = type === 'project', over = useBoard((s) => s.dropOn === id), locked = useBoard((s) => s.readOnly || s.view !== 'boxes')
+  const slot = useBoard((s) => (s.held?.slot?.id === id ? `slot-${s.held.slot.end}` : s.held?.slot !== undefined && s.held.lead === id ? 'lifted' : ''))
   const zoom = useViewportStore(zoomOf), empty = useBoard((s) => isProject && !s.nodes.some((n) => n.parentId === id))
   const style = { '--c': data.color ?? 'var(--quiet)', '--up': Math.min(3.2, Math.max(1, 0.8 / Math.max(zoom, 0.1))) } as CSSProperties
   return (
-    <div className={`box ${type} a-${data.kind} ${selected ? 'on' : ''} ${over ? 'over' : ''}`} style={style}>
+    <div className={`box ${type} a-${data.kind} ${selected ? 'on' : ''} ${over ? 'over' : ''} ${slot}`} style={style}>
       <NodeResizer isVisible={!!selected && !locked} minWidth={230} minHeight={110} onResizeStart={() => useBoard.getState().remember()} />
       {data.guide && <div className="guide" aria-hidden="true">
         {data.guide.columns.map((c, i) => <div key={i} className="column" style={{ left: c.x, width: c.w, bottom: data.guide!.band ? `calc(100% - ${data.guide!.band.y}px)` : 0 }}><b>{c.name}</b></div>)}

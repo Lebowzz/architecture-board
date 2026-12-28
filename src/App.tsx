@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, SelectionMode, useReactFlow, useViewportStore } from '@xyflow/react'
 import { AreaIcon, Shape, areas, categories, kindOf, kinds } from './kinds'
-import { abs, boardText, boxAt, colors, isBox, lasso, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
+import { abs, boardText, boxAt, colors, inOrder, isBox, lasso, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
 import { useDisk, type Version } from './disk'
 import { Box, Link, Part, Steps } from './canvas'
 import { ClaudeCursor, fit, listen, stage } from './control'
@@ -59,6 +59,7 @@ function Library({ pick }: { pick(): void }) {
 function Details() {
   const nodes = useBoard((s) => s.nodes), edges = useBoard((s) => s.edges), openId = useBoard((s) => s.open), stepId = useBoard((s) => s.step), S = useBoard.getState()
   const plain = useBoard((s) => s.plain && s.view === 'flow'), follow = useBoard((s) => s.follow), tools = useBoard((s) => s.tools)
+  const across = useBoard((s) => s.across), flowing = useBoard((s) => s.view === 'flow')
   const picked = nodes.filter((n) => n.selected), n = picked.length === 1 ? picked[0] : undefined, link = edges.find((e) => e.selected)
   const name = (id: string) => nodes.find((m) => m.id === id)?.data.label
   if (!picked.length && link) return (
@@ -83,6 +84,7 @@ function Details() {
   const seen = graph(useBoard.getState()), whole = picked.every((p) => seen.nodes.some((m) => m.id === p.id && m.type === 'part')), later = whole ? following(seen, picked.map((p) => p.id)).size - picked.length : 0
   const give = (to: string, copy: boolean) => { if (whole) S.carry({ ids, to, copy, follow: follow && later > 0, plain: plain ? (tools ? 'tools' : 'only') : undefined }); else S.send(ids, to, copy) }
   const ids = picked.map((p) => p.id), movable = picked.every((p) => p.type !== 'project')
+  const row = inOrder(nodes).map((m) => m.id), place = n ? row.indexOf(n.id) : -1
   const box = n && nodes.find((m) => m.id === n.parentId), inside = n?.type === 'area' ? nodes.filter((m) => m.type === 'part' && withInside(nodes, [n.id]).has(m.id)) : []
   const before = n ? edges.filter((e) => e.target === n.id) : [], after = n ? edges.filter((e) => e.source === n.id) : []
   const steps = (title: string, list: BEdge[], end: 'source' | 'target') => list.length > 0 && <><h3>{title}</h3><ul className="links">{list.map((e) => <li key={e.id}><button onClick={() => S.select([e[end]])}><b>{name(e[end])}</b>{e.data?.label ? `: ${e.data.label}` : ''}</button></li>)}</ul></>
@@ -109,6 +111,8 @@ function Details() {
         {n.type === 'area' && inside.length > 0 && <><h3>Inside it</h3><ul className="links inside-it">{inside.map((m) => <li key={m.id}><button onClick={() => { if (plain && !seen.nodes.some((x) => x.id === m.id)) S.setPlain(false); S.select([m.id]) }}><b>{m.data.label}</b>: {kindOf(m.data.kind).name}</button></li>)}</ul></>}
         {steps('Comes before', before, 'source')}{steps('Comes after', after, 'target')}
       </> : <h2>{picked.length} selected</h2>}
+      {n?.type === 'project' && flowing && row.length > 1 && <><h3>Place among the projects</h3><div className="row">
+        <button data-do="earlier" disabled={place === 0} onClick={() => S.reorder(n.id, row[place - 1])}>{across ? 'Move left' : 'Move up'}</button><button data-do="later" disabled={place === row.length - 1} onClick={() => S.reorder(n.id, row[place + 2])}>{across ? 'Move right' : 'Move down'}</button></div></>}
       {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
       {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
       <div className="send"><span>A new project</span><button onClick={() => { const to = S.addProject(); give(to, false) }}>Move</button><button onClick={() => { const to = S.addProject(); give(to, true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(o.id, false)}>Move</button><button onClick={() => give(o.id, true)}>Copy</button></div>)}</>}
@@ -215,6 +219,20 @@ function hold(e: unknown, n: BNode, all: BNode[]) {
   S.setHeld({ ids, lead: n.id, x: at.clientX, y: at.clientY, to: to === home ? undefined : to, after: spot?.id })
   S.setDropOn(to === home ? undefined : to)
 }
+/** Dragging a project by its name in the Flow view, to put it somewhere else among the others. */
+function carryProject(e: unknown, n: BNode) {
+  const S = useBoard.getState(), p = e as MouseEvent & TouchEvent, at = p.touches?.[0] ?? p.changedTouches?.[0] ?? p
+  if (!at) return
+  const to = stage.flow!.screenToFlowPosition({ x: at.clientX, y: at.clientY }), all = projectsShown(), order = inOrder(S.nodes).map((m) => m.id), others = order.filter((id) => id !== n.id)
+  const past = others.filter((id) => { const b = all.find((m) => m.id === id)!, s = size(b); return S.across ? to.x > b.position.x + s.w / 2 : to.y > b.position.y + s.h / 2 }).length
+  // Nothing to show where it already is.
+  S.setHeld({ ids: [n.id], lead: n.id, x: at.clientX, y: at.clientY, slot: past === order.indexOf(n.id) ? null : past < others.length ? { id: others[past], end: 'before' } : { id: others.at(-1)!, end: 'after' } })
+}
+function letGoProject() {
+  const S = useBoard.getState(), h = S.held
+  S.setHeld()
+  if (h?.slot) S.reorder(h.lead, h.slot.end === 'before' ? h.slot.id : undefined)
+}
 function letGo(flip: boolean) {
   const S = useBoard.getState(), h = S.held, lead = S.nodes.filter((n) => n.selected && h?.ids.includes(n.id)).map((n) => n.id)
   S.setHeld(); S.setDropOn(undefined)
@@ -224,11 +242,13 @@ function Held() {
   const h = useBoard((s) => s.held), nodes = useBoard((s) => s.nodes), mode = useBoard((s) => s.mode)
   if (!h) return null
   const name = (id?: string) => nodes.find((n) => n.id === id)?.data.label, more = h.ids.length - 1
+  if (h.slot !== undefined) return <div className="held" role="status" style={{ left: h.x, top: h.y }}><b>Move {name(h.lead)}</b><span>{h.slot ? `${h.slot.end === 'before' ? 'Before' : 'After'} ${name(h.slot.id)}` : 'Drag it past another project'}</span></div>
   return <div className="held" role="status" style={{ left: h.x, top: h.y }}><b>{mode === 'copy' ? 'Copy' : 'Move'} {name(h.lead)}{more > 0 ? ` and ${more} more` : ''}</b><span>{h.to ? `To ${name(h.to)}${h.after ? `, after ${name(h.after)}` : ''}` : 'Drop it on another project, or on a component there'}</span></div>
 }
 
 /** What is shown, the patterns, and what dragging to another project does. */
 function Toolbar() {
+  const across = useBoard((s) => s.across), several = useBoard((s) => s.nodes.filter((n) => n.type === 'project').length > 1)
   const { view, plain, mode, follow, tools, readOnly } = useBoard(), S = useBoard.getState(), flow = view === 'flow'
   const pick = (on: boolean, text: string, title: string, go: () => void, key: string) => <button key={key} data-take={key} aria-pressed={on} title={title} onClick={go}>{text}</button>
   return (
@@ -236,6 +256,10 @@ function Toolbar() {
       {flow && <fieldset className="mode"><legend>What to show</legend>
         {pick(!plain, 'Everything', 'All components, with their details', () => { S.setPlain(false); void fit() }, 'everything')}
         {pick(plain, 'Structure only', 'Only the resources and how they connect, without tools, code and details', () => { S.setPlain(true); void fit() }, 'structure')}
+      </fieldset>}
+      {flow && several && <fieldset className="mode"><legend>How projects are placed</legend>
+        {pick(!across, 'Stacked', 'Projects one below the other. Drag a project by its name to change the order.', () => { S.setAcross(false); void fit() }, 'stacked')}
+        {pick(across, 'Side by side', 'Projects next to each other. Drag a project by its name to change the order.', () => { S.setAcross(true); void fit() }, 'across')}
       </fieldset>}
       {!(plain && flow) && <PatternBar />}
       {!readOnly && <div className="take"><span>Drag to another project:</span>
@@ -297,7 +321,7 @@ function onClipboard(e: ClipboardEvent) {
 }
 
 export function App() {
-  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), board = useMemo(() => shown({ nodes, edges, view, open, plain }), [nodes, edges, view, open, plain]), isOpen = !!opened({ nodes, edges, view, open })
+  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), across = useBoard((s) => s.across), board = useMemo(() => shown({ nodes, edges, view, open, plain, across }), [nodes, edges, view, open, plain, across]), isOpen = !!opened({ nodes, edges, view, open })
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
   const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(() => innerWidth > 800), [dead, setDead] = useState('')
   const alt = useRef(false), started = useRef(false)
@@ -341,7 +365,7 @@ export function App() {
     const now = useBoard.getState().nodes, me = now.find((m) => m.id === n.id)!, a = abs(now, me), s = size(me)
     useBoard.getState().setDropOn(boxAt(now, { x: a.x + s.w / 2, y: a.y + (me.type === 'area' ? 20 : s.h / 2) }, withInside(now, all.map((m) => m.id)))?.id)
   }, [])
-  const projects = useMemo(() => board.nodes.filter((n) => n.type === 'project'), [board])
+  const projects = useMemo(() => { const by = new Map(board.nodes.map((n) => [n.id, n])); return inOrder(nodes).map((n) => by.get(n.id)!) }, [board, nodes])
   const zoomTo = (n: BNode) => { if (view === 'services') { document.querySelector(`.services [data-project="${CSS.escape(n.id)}"]`)?.scrollIntoView({ behavior: 'smooth' }); return }
     const s = size(n); void flow.fitBounds({ x: n.position.x, y: n.position.y - 50, width: s.w, height: s.h + 50 }, { duration: 450, padding: 0.04 }) }
   if (dead) return <main className="dead"><h1>The board could not be opened</h1><p>{dead}</p><button className="solid" onClick={() => location.reload()}>Try again</button></main>
@@ -370,7 +394,7 @@ export function App() {
       {view !== 'services' && <Toolbar />}
       <div className="body">
         {shelf && !readOnly && view !== 'services' && <Library pick={() => setPicking(true)} />}
-        <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${far ? 'far' : ''}`} onPointerDownCapture={(e) => { getSelection()?.removeAllRanges(); mouse.down = { x: e.clientX, y: e.clientY }; mouse.was = useBoard.getState().nodes.filter((n) => n.selected).map((n) => n.id) }} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
+        <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${across && view === 'flow' ? 'across' : ''} ${far ? 'far' : ''}`} onPointerDownCapture={(e) => { getSelection()?.removeAllRanges(); mouse.down = { x: e.clientX, y: e.clientY }; mouse.was = useBoard.getState().nodes.filter((n) => n.selected).map((n) => n.id) }} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
           onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); place(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
           <ReactFlow<BNode, BEdge> nodes={board.nodes} edges={board.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
             onPaneClick={() => S.setOpen()} multiSelectionKeyCode={['Shift', 'Control', 'Meta']}
@@ -397,8 +421,8 @@ export function App() {
               const to = document.elementsFromPoint(p.clientX, p.clientY).map((x) => x.closest('.react-flow__node-part')?.getAttribute('data-id')).find(Boolean)
               if (to) S.connect(c.fromNode.id, to)
             }} connectionMode={ConnectionMode.Loose} connectionRadius={36}
-            onNodeDragStart={(e, n, all) => { if (view === 'boxes') S.remember(); else hold(e, n, all) }} onNodeDrag={(e, n, all) => (view === 'boxes' ? over(e, n, all) : hold(e, n, all))}
-            onNodeDragStop={(_, __, all) => { if (view === 'boxes') S.drop(all.map((n) => n.id), (mode === 'copy') !== alt.current); else letGo(alt.current) }} nodeDragThreshold={5}
+            onNodeDragStart={(e, n, all) => { if (view === 'boxes') S.remember(); else if (n.type === 'project') carryProject(e, n); else hold(e, n, all) }} onNodeDrag={(e, n, all) => (view === 'boxes' ? over(e, n, all) : n.type === 'project' ? carryProject(e, n) : hold(e, n, all))}
+            onNodeDragStop={(_, n, all) => { if (view === 'boxes') S.drop(all.map((n) => n.id), (mode === 'copy') !== alt.current); else if (n.type === 'project') letGoProject(); else letGo(alt.current) }} nodeDragThreshold={5}
             nodesDraggable={!readOnly && !isOpen} nodesConnectable={!readOnly && !(plain && view === 'flow')} selectNodesOnDrag={false} elevateNodesOnSelect={false} zIndexMode="manual" selectionMode={SelectionMode.Partial}
             deleteKeyCode={null} minZoom={0.08} maxZoom={2.2} fitView proOptions={{ hideAttribution: false }}>
             <Background variant={BackgroundVariant.Dots} gap={24} size={1.6} />

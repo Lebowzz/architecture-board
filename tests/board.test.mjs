@@ -259,6 +259,26 @@ const tests = {
     assert.deepEqual((await page.locator('.inside-it b').allTextContents()).sort(), ['Nodes', 'Prompts', 'Queue loop', 'State', 'Tools', 'Your graph']); await page.locator('.inside-it button', { hasText: 'Your graph' }).click()
     await page.locator('[data-do="runs-in"]', { hasText: 'Queue worker' }).waitFor(); assert.equal(await page.locator('[data-take="everything"]').getAttribute('aria-pressed'), 'true', 'shows what was hidden')
   }, 'flow'),
+  'flow: order of the projects, stacked and side by side': () => world(async ({ page, disk }) => {
+    const box = async (id) => page.locator(`.react-flow__node[data-id="${id}"]`).boundingBox(), head = (id) => page.locator(`.react-flow__node[data-id="${id}"] .boxhead`), nav = async () => (await page.locator('header nav button').allTextContents()).filter((t) => t.startsWith('Shop')), places = async () => { const f = await disk(); return JSON.stringify(f.board.nodes.map((n) => [n.id, n.position, n.width])) }
+    const before = await places(); assert.ok((await box('shop')).y < (await box('next')).y); assert.deepEqual(await nav(), ['Shop today', 'Shop next'])
+    // Dragging it a little changes nothing.
+    let m = await middle(head('next')); await drag(page, m, { x: m.x + 30, y: m.y + 20 }); assert.ok((await box('shop')).y < (await box('next')).y); assert.equal(await page.locator('.held').count(), 0)
+    const top = await box('shop'); m = await middle(head('next')); await page.mouse.move(m.x, m.y); await page.mouse.down(); await page.mouse.move(m.x, m.y - 40, { steps: 4 }); await page.mouse.move(top.x + 200, top.y + 30, { steps: 8 })
+    await page.locator('.held', { hasText: 'Before Shop today' }).waitFor(); assert.equal(await page.locator('.slot-before').count(), 1); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS }); await page.mouse.up(); await page.waitForTimeout(300)
+    assert.ok((await box('next')).y < (await box('shop')).y); assert.deepEqual(await nav(), ['Shop next', 'Shop today']); await saved(page); assert.equal(await places(), before, 'Boxes keeps its places')
+    // Kept after a reload, together with side by side.
+    await page.locator('[data-take="across"]').click(); await page.waitForTimeout(700); await page.reload(); await page.locator('.part').first().waitFor(); await page.waitForTimeout(700)
+    let a = await box('next'), b = await box('shop'); assert.ok(a.x + a.width < b.x && Math.abs(a.y - b.y) < 2 && Math.abs(a.height - b.height) < 2, 'side by side, equally high')
+    // Every connection starts and ends at its components there too.
+    const off = await page.evaluate(() => [...document.querySelectorAll('.react-flow__edge')].filter((e) => { const p = e.querySelector('.link'), m = p.getScreenCTM(), ends = [p.getPointAtLength(0), p.getPointAtLength(p.getTotalLength())].map((q) => q.matrixTransform(m)); return !ends.every((q) => [...document.querySelectorAll('.react-flow__node-part')].some((n) => { const r = n.getBoundingClientRect(); return q.x > r.x - 6 && q.x < r.right + 6 && q.y > r.y - 6 && q.y < r.bottom + 6 })) }).length); assert.equal(off, 0, 'connections meet their components')
+    m = await middle(head('next')); b = await box('shop'); await drag(page, m, { x: b.x + b.width - 30, y: b.y + 60 }); await page.waitForTimeout(300); assert.ok((await box('shop')).x < (await box('next')).x); assert.deepEqual(await nav(), ['Shop today', 'Shop next'])
+    await head('next').click(); await page.locator('[data-do="earlier"]', { hasText: 'Move left' }).click(); await page.waitForTimeout(300); assert.deepEqual(await nav(), ['Shop next', 'Shop today']); assert.ok(await page.locator('[data-do="earlier"]').isDisabled())
+    await page.keyboard.press('Control+z'); await page.waitForTimeout(300); assert.deepEqual(await nav(), ['Shop today', 'Shop next'])
+    // Taking a part to another project works there as well.
+    await drag(page, await middle(page.locator('.react-flow__node[data-id="s8"]')), await middle(page.locator('.react-flow__node[data-id="n5"]'))); await page.locator('.toast', { hasText: 'Copied Order emails to Shop next' }).waitFor()
+    await page.locator('[data-take="stacked"]').click(); await page.waitForTimeout(600); assert.ok((await box('shop')).y < (await box('next')).y)
+  }, 'flow'),
   'services: overview, filter, open steps and come back': () => world(async ({ page, disk }) => {
     const before = JSON.stringify((await disk()).board)
     await page.locator('[data-view="services"]').click(); const row = page.locator('[data-service]').filter({ has: page.locator('th button', { hasText: 'Tool server' }) })
@@ -280,7 +300,7 @@ const tests = {
       assert.ok(await page.locator('.cursor .tag').isVisible(), 'the cursor shows')
       if (existsSync(path.join(root, 'tests/shots'))) await page.screenshot({ path: path.join(root, 'tests/shots/claude.png') })
       const extra = await call('new_project_from', { id: next.id, name: 'Plan', structure_only: true }); assert.ok((await call('get_board', { project: extra.id })).components.length > 5); await call('undo'); await call('set_view', { view: 'flow', structure_only: true }); await part(page, 'One big application').waitFor(); await call('set_view', { view: 'boxes' })
-      assert.ok((await call('list_kinds')).libraries.some((l) => l.library === 'langgraph')); await assert.rejects(call('add_library', { library: 'nope' }), /must be one of/); const lib = await call('add_library', { library: 'langgraph', name: 'My graph' }); assert.ok((await call('get_board', { project: lib.id })).components.some((c) => c.name === 'Queue loop')); await call('undo')
+      assert.ok((await call('list_kinds')).libraries.some((l) => l.library === 'langgraph')); await assert.rejects(call('add_library', { library: 'nope' }), /must be one of/); const lib = await call('add_library', { library: 'langgraph', name: 'My graph' }); assert.ok((await call('get_board', { project: lib.id })).components.some((c) => c.name === 'Queue loop')); await call('undo'); const order = b.projects.map((p) => p.id); assert.deepEqual((await call('move_project', { id: order[1], before: order[0] })).order, [order[1], order[0]]); await call('undo'); await call('set_view', { view: 'flow', side_by_side: true }); assert.equal(await page.locator('.stage.across').count(), 1); await call('set_view', { view: 'flow', side_by_side: false }); await call('set_view', { view: 'boxes' })
       await assert.rejects(call('move', { ids: [db.id], to: next.id, after: db.id }), /after must be/)
       const moved = await call('move', { ids: [db.id], to: next.id, copy: true }); await call('connect', { from: id, to: moved.ids[0], label: 'reads' })
       await saved(page); let f = await disk(); assert.equal(find(f, 'Order cache')[0].data.status, 'new'); assert.equal(find(f, 'Order cache')[0].data.pattern, 'cache'); assert.equal(find(f, 'Order cache')[0].data.level, 'main'); assert.equal(find(f, 'Shop database').length, 2); assert.ok(f.board.edges.some((e) => e.data.label === 'reads'))

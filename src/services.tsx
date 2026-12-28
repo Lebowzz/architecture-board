@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { Shape, categories, kindOf } from './kinds'
 import { patternOf } from './patterns'
-import { statuses, useBoard, type BEdge, type BNode } from './store'
+import { inOrder, statuses, useBoard, type BEdge, type BNode } from './store'
 
 const sorts = [
   { id: 'called', name: 'Called on request', kinds: ['mcp', 'api', 'gateway', 'server', 'container', 'webapp', 'agent', 'tool'] },
@@ -44,7 +44,7 @@ export function services(nodes: BNode[], edges: BEdge[]): Place[] {
     })
     places.set(key, place)
   }
-  const order = nodes.filter((n) => n.type === 'project').sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y).map((n) => n.id)
+  const order = inOrder(nodes).map((n) => n.id)
   const rank = (p: Place) => (p.project ? order.indexOf(p.project.id) : order.length)
   for (const p of places.values()) p.services.sort((a, b) => a.sort - b.sort)
   return [...places.values()].sort((a, b) => rank(a) - rank(b) || b.services.length - a.services.length)

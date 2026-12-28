@@ -41,6 +41,7 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | `add_component`, `add_area`, `add_project` | Add something to the board |
 | `update` | Changes a component, area or project |
 | `move` | Moves or copies things into another box, alone or with everything that follows them |
+| `move_project` | Changes the order of the projects |
 | `add_library` | Adds a ready-made architecture, such as LangGraph or LlamaIndex, as a new project |
 | `new_project_from` | Starts a new project from another one, with everything or only its structure |
 | `connect`, `update_connection` | Draw or change a connection |

@@ -39,13 +39,14 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 | `add_project` | `name, color?` (`#rrggbb`) | `{ id }` |
 | `update` | `id, name?, detail?, notes?, status?, pattern?, importance?, kind?, color?` | `{ id }` |
 | `move` | `ids[], to` (box id), `copy?, follow?, after?` (component id) | `{ ids[] }` (new ids when copied) |
+| `move_project` | `id`, `before?` (projects; without it, last) | `{ order }` |
 | `add_library` | `library` (from `list_kinds`), `name?` | `{ id }` (project) |
 | `new_project_from` | `id` (project), `name?, structure_only?` | `{ id }` |
 | `connect` | `from, to, label?, dashed?` | `{ id }` |
 | `update_connection` | `id, label?, dashed?, flip?` | `{ id }` |
 | `remove` | `ids[]` (components, boxes or connections; a box takes its contents along) | `{ removed }` |
 | `focus` | `ids[]` (empty = whole board) | `{}` |
-| `set_view` | `view` (`flow`, `services` or `boxes`), `structure_only?` (flow) | `{ view, structure_only }` |
+| `set_view` | `view` (`flow`, `services` or `boxes`), `structure_only?`, `side_by_side?` (flow) | `{ view, structure_only }` |
 | `get_steps` | `id` | `{ stages }` |
 | `set_steps` | `id, stages:[{name, loop?, steps:[{id,name,kind,detail?,warn?,next?:[{to,label?}],uses?:[{id,label?}]}]}]` | `{ id }` |
 | `show_steps` | `id?` (none closes it) | `{ id }` |

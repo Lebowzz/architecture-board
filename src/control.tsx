@@ -3,7 +3,7 @@ import { libraries } from './libraries'
 import { create } from 'zustand'
 import type { ReactFlowInstance } from '@xyflow/react'
 import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
-import { abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data, views } from './store'
+import { inOrder, abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data, views } from './store'
 import { patternOf, patterns } from './patterns'
 import { levelOf, shown } from './flow'
 import { readStages } from './steps'
@@ -106,7 +106,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     const some = nodes.filter((n) => !only || projectOf(nodes, n.id)?.id === only.id), ids = new Set(some.map((n) => n.id))
     return {
       file: useDisk.getState().name,
-      projects: some.filter((n) => n.type === 'project').map((n) => ({ id: n.id, name: n.data.label, color: n.data.color })),
+      projects: inOrder(some).map((n) => ({ id: n.id, name: n.data.label, color: n.data.color })),
       areas: some.filter((n) => n.type === 'area').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, in: n.parentId })),
       components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, status: n.data.status, pattern: n.data.pattern, importance: levelOf(n.data) === 'minor' ? 'supporting' : levelOf(n.data), steps: n.data.stages?.reduce((t, s) => t + s.steps.length, 0), in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
       connections: edges.filter((e) => ids.has(e.source) || ids.has(e.target)).map((e) => ({ id: e.id, from: e.source, to: e.target, label: e.data?.label, dashed: !!e.data?.dashed })),
@@ -210,9 +210,16 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
   set_view: async (a) => {
     if (!views.includes(a.view)) throw new Refuse(`view must be one of: ${views.join(', ')}.`)
     await toElement(document.querySelector(`[data-view="${a.view}"]`)); useBoard.getState().setView(a.view)
-    if (a.view === 'flow') { await wait(100); await toElement(document.querySelector(`[data-take="${a.structure_only ? 'structure' : 'everything'}"]`)); useBoard.getState().setPlain(!!a.structure_only) } else if (a.structure_only) throw new Refuse('structure_only works in the flow view.')
+    if (a.view === 'flow') { await wait(100); await toElement(document.querySelector(`[data-take="${a.structure_only ? 'structure' : 'everything'}"]`)); useBoard.getState().setPlain(!!a.structure_only); if (a.side_by_side !== undefined) useBoard.getState().setAcross(!!a.side_by_side) } else if (a.structure_only) throw new Refuse('structure_only works in the flow view.')
     await fit()
     return { view: a.view, structure_only: !!a.structure_only }
+  },
+  move_project: async (a) => {
+    const n = node(a.id), before = a.before === undefined ? undefined : node(a.before)
+    if (n.type !== 'project' || (before && before.type !== 'project') || before?.id === n.id) throw new Refuse('id and before must be the ids of two different projects.')
+    await show([rect(n.id)]); await toNode(n.id); await press()
+    useBoard.getState().reorder(n.id, before?.id); await wait(80); await show([rect(n.id)], true)
+    return { order: inOrder(nodesNow()).map((m) => m.id) }
   },
   get_steps: async (a) => ({ stages: node(a.id).data.stages ?? [] }),
   set_steps: async (a) => {
@@ -245,9 +252,9 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
   list_versions: async () => { await useDisk.getState().flush(); await useDisk.getState().loadVersions(); return { versions: useDisk.getState().versions } },
   restore_version: async (a) => { await toElement(document.querySelector('[data-do="versions"]')); return { restored: await useDisk.getState().restore(need(a.id, 'id'), 'Claude') } },
 }
-const onBoard = new Set(['add_component', 'add_area', 'add_project', 'update', 'move', 'new_project_from', 'add_library', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
+const onBoard = new Set(['add_component', 'add_area', 'add_project', 'update', 'move', 'new_project_from', 'add_library', 'move_project', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
 const words: Record<string, string> = {
-  get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', new_project_from: 'Starting a project', add_library: 'Adding a library', connect: 'Connecting',
+  get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', new_project_from: 'Starting a project', add_library: 'Adding a library', move_project: 'Moving a project', connect: 'Connecting',
   update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', set_view: 'Changing the view', get_steps: 'Reading the steps', set_steps: 'Writing the steps', show_steps: 'Opening the steps', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
   save_version: 'Saving a version', list_versions: 'Reading versions', restore_version: 'Going back to a version',
 }
