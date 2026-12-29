@@ -3,14 +3,17 @@
 import { hooks, useDisk, windowId } from './disk'
 import { graph, opened, shown, within } from './flow'
 import { practising } from './practice/boundary'
-import { boardText, boxAt, make, parseBoard, projectOf, sorted, useBoard, type BEdge, type BNode, type Board } from './store'
+import { boardText, boxAt, full, make, parseBoard, projectOf, sameFull, sorted, useBoard, type BEdge, type BNode, type Full } from './store'
+import type { Decision } from './decisions'
 
 const line = practising || typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('architecture-board')
 const post = (m: Message) => line?.postMessage(m)
 
 // ---- The same board in several windows
 type Step = 'push' | 'undo' | 'redo' | 'forget'
-type Change = { nodes: Pick<BNode, 'id' | 'type' | 'parentId' | 'position' | 'width' | 'height' | 'data'>[]; gone: string[]; edges: Pick<BEdge, 'id' | 'source' | 'target' | 'data'>[]; cut: string[] }
+type Change = { nodes: Pick<BNode, 'id' | 'type' | 'parentId' | 'position' | 'width' | 'height' | 'data'>[]; gone: string[]; edges: Pick<BEdge, 'id' | 'source' | 'target' | 'data'>[]; cut: string[]
+  /** Decisions that are new or changed, and the ids of those that went. A use that went is null. */
+  said: Decision[]; unsaid: string[]; uses: Record<string, number | null> }
 /** Where something dragged from another window would land. */
 type Landing = { board: string; to?: string; after?: string }
 type Message =
@@ -27,38 +30,47 @@ const key = (e: Pick<BEdge, 'source' | 'target'>) => `${e.source}>${e.target}`
 const sameNode = (a: BNode, b: BNode) => a === b || (a.parentId === b.parentId && a.width === b.width && a.height === b.height && (a.position === b.position || (a.position.x === b.position.x && a.position.y === b.position.y)) && (a.data === b.data || JSON.stringify(a.data) === JSON.stringify(b.data)))
 const sameEdge = (a: BEdge, b: BEdge) => a === b || a.data === b.data || JSON.stringify(a.data ?? {}) === JSON.stringify(b.data ?? {})
 
-function difference(old: Board, now: Board): Change | undefined {
+function difference(old: Full, now: Full): Change | undefined {
   const was = new Map(old.nodes.map((n) => [n.id, n])), is = new Set(now.nodes.map((n) => n.id)), had = new Map(old.edges.map((e) => [key(e), e])), has = new Set(now.edges.map(key))
   const c: Change = {
     nodes: now.nodes.filter((n) => { const o = was.get(n.id); return !o || !sameNode(o, n) }).map(({ id, type, parentId, position, width, height, data }) => ({ id, type, parentId, position, width, height, data })),
     gone: old.nodes.filter((n) => !is.has(n.id)).map((n) => n.id),
     edges: now.edges.filter((e) => { const o = had.get(key(e)); return !o || !sameEdge(o, e) }).map(({ id, source, target, data }) => ({ id, source, target, data })),
     cut: old.edges.filter((e) => !has.has(key(e))).map(key),
+    said: [], unsaid: [], uses: {},
   }
-  return c.nodes.length || c.gone.length || c.edges.length || c.cut.length ? c : undefined
+  if (old.decisions !== now.decisions) {
+    const had = new Map(old.decisions.map((d) => [d.id, d])), is = new Set(now.decisions.map((d) => d.id))
+    c.said = now.decisions.filter((d) => had.get(d.id) !== d && JSON.stringify(had.get(d.id)) !== JSON.stringify(d)); c.unsaid = old.decisions.filter((d) => !is.has(d.id)).map((d) => d.id)
+  }
+  if (old.uses !== now.uses) for (const k of new Set([...Object.keys(old.uses), ...Object.keys(now.uses)])) if (old.uses[k] !== now.uses[k]) c.uses[k] = now.uses[k] ?? null
+  return c.nodes.length || c.gone.length || c.edges.length || c.cut.length || c.said.length || c.unsaid.length || Object.keys(c.uses).length ? c : undefined
 }
 /** Only what changed is replaced, so two windows that change different things at the same moment both keep their work. */
-function apply(b: Board, c: Change): Board {
+function apply(b: Full, c: Change): Full {
   const next = new Map(c.nodes.map((n) => [n.id, n])), gone = new Set(c.gone), cut = new Set(c.cut), lines = new Map(c.edges.map((e) => [key(e), e]))
   let nodes = b.nodes.filter((n) => !gone.has(n.id)).map((n): BNode => { const x = next.get(n.id); if (!x) return n; next.delete(n.id); return { ...n, parentId: x.parentId, position: x.position, width: x.width, height: x.height, data: x.data } })
   nodes = [...nodes, ...[...next.values()].map((n) => make(n.type as 'part', n.data, n.position, { id: n.id, parentId: n.parentId, width: n.width, height: n.height }))]
   const ids = new Set(nodes.map((n) => n.id))
   nodes = sorted(nodes.map((n) => (n.parentId && !ids.has(n.parentId) ? { ...n, parentId: undefined } : n)))
   const edges = b.edges.filter((e) => !cut.has(key(e))).map((e) => { const x = lines.get(key(e)); if (!x) return e; lines.delete(key(e)); return { ...e, data: x.data } })
-  return { nodes, edges: [...edges, ...[...lines.values()].map((e): BEdge => ({ ...e, type: 'link', zIndex: 5 }))].filter((e) => ids.has(e.source) && ids.has(e.target)) }
+  const said = new Map(c.said.map((d) => [d.id, d])), unsaid = new Set(c.unsaid), had = new Set(b.decisions.map((d) => d.id))
+  const decisions = said.size || unsaid.size ? [...b.decisions.filter((d) => !unsaid.has(d.id)).map((d) => said.get(d.id) ?? d), ...c.said.filter((d) => !had.has(d.id))] : b.decisions
+  const uses = Object.keys(c.uses).length ? Object.fromEntries(Object.entries({ ...b.uses, ...c.uses }).filter((x): x is [string, number] => x[1] !== null)) : b.uses
+  return { decisions, uses, nodes, edges: [...edges, ...[...lines.values()].map((e): BEdge => ({ ...e, type: 'link', zIndex: 5 }))].filter((e) => ids.has(e.source) && ids.has(e.target)) }
 }
 /** The same for two windows that show the same board, however they got it. */
-function signature(b: Board) {
+function signature(b: Full) {
   const tidy = (v: unknown): unknown => (Array.isArray(v) ? v.map(tidy) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined && x !== '' && x !== false && !(Array.isArray(x) && !x.length)).sort(([a], [c]) => (a < c ? -1 : 1)).map(([k, x]) => [k, tidy(x)])) : v)
-  const { nodes, edges } = parseBoard(boardText(b)), by = (a: string, c: string) => (a < c ? -1 : 1)
-  const text = JSON.stringify([nodes.map(({ id, type, parentId, position, width, height, data }) => tidy({ id, type, parentId, position, width, height, data })).sort((a: any, c: any) => by(a.id, c.id)), edges.map((e) => JSON.stringify([key(e), tidy(e.data ?? {})])).sort(by)])
+  const { nodes, edges, decisions, uses } = parseBoard(boardText(b)), by = (a: string, c: string) => (a < c ? -1 : 1)
+  const text = JSON.stringify([nodes.map(({ id, type, parentId, position, width, height, data }) => tidy({ id, type, parentId, position, width, height, data })).sort((a: any, c: any) => by(a.id, c.id)), edges.map((e) => JSON.stringify([key(e), tidy(e.data ?? {})])).sort(by), decisions.map(tidy).sort((a: any, c: any) => by(a.id, c.id)), tidy(uses)])
   let h = 5381, g = 52711
   for (let i = 0; i < text.length; i++) { const x = text.charCodeAt(i); h = (Math.imul(h, 33) ^ x) | 0; g = (Math.imul(g, 31) + x) | 0 }
   return `${text.length}.${h}.${g}`
 }
 
 /** What the other windows know, and how many changes they were told. */
-let told: Board | undefined, count = 0
+let told: Full | undefined, count = 0
 const heard = new Map<string, number>()
 const nameNow = () => useDisk.getState().name
 const mine = (name: string) => name.toLowerCase() === nameNow()?.toLowerCase()
@@ -67,17 +79,17 @@ hooks.shown = (b) => { told = b }
 hooks.changed = (s, p) => {
   const name = nameNow()
   if (!line || !name) return
-  told ??= { nodes: p.nodes, edges: p.edges }
+  told ??= full(p)
   const step: Step | undefined = s.past === p.past && s.future === p.future ? undefined
     : s.future.length > p.future.length ? 'undo' : s.past.length < p.past.length ? 'forget' : s.future.length < p.future.length && s.future.length ? 'redo'
-    : s.past.at(-1)?.nodes === p.nodes && s.past.at(-1)?.edges === p.edges && p.future.length === 1 && p.future[0].nodes === s.nodes && p.future[0].edges === s.edges ? 'redo' : 'push'
+    : s.past.length && sameFull(s.past.at(-1)!, p) && p.future.length === 1 && sameFull(p.future[0], s) ? 'redo' : 'push'
   // Something being dragged in Boxes is told when it is let go.
-  const moving = s.nodes.some((n) => n.dragging), change = moving || (s.nodes === told.nodes && s.edges === told.edges) ? undefined : difference(told, s)
-  if (!moving) told = { nodes: s.nodes, edges: s.edges }
+  const moving = s.nodes.some((n) => n.dragging), change = moving || sameFull(s, told) ? undefined : difference(told, s)
+  if (!moving) told = full(s)
   if (step || change) post({ t: 'change', from: windowId, name, n: ++count, step, change })
   if (change && within(s) !== s && (step === 'undo' || step === 'redo')) {
     // The history is shared, so say it when what changed cannot be seen here.
-    const ids = [...change.nodes.map((n) => n.id), ...change.gone, ...[...change.edges.map(key), ...change.cut].flatMap((k) => k.split('>'))], at = ids.map((id) => projectOf(s.nodes, id) ?? projectOf(p.nodes, id))
+    const ids = [...change.nodes.map((n) => n.id), ...change.gone, ...[...change.edges.map(key), ...change.cut].flatMap((k) => k.split('>')), ...change.said.flatMap((d) => d.on ?? []), ...change.unsaid.flatMap((id) => p.decisions.find((d) => d.id === id)?.on ?? [])], at = ids.map((id) => projectOf(s.nodes, id) ?? projectOf(p.nodes, id))
     const other = at.find(Boolean), seen = within(s).nodes
     if (other && !at.some((x) => seen.some((n) => n.id === x?.id))) queueMicrotask(() => useBoard.getState().say(`${step === 'undo' ? 'Undid' : 'Redid'} a change in ${other.data.label}`))
   }
@@ -89,7 +101,7 @@ function take(m: Extract<Message, { t: 'change' }>) {
   heard.set(m.from, m.n)
   // An older version is on screen. The board is read again when that closes.
   if (D.looking) return
-  const s = useBoard.getState(), now = { nodes: s.nodes, edges: s.edges }, next = m.change ? apply(now, m.change) : now
+  const s = useBoard.getState(), now = full(s), next = m.change ? apply(now, m.change) : now
   const past = m.step === 'push' ? [...s.past.slice(-79), now] : m.step === 'undo' || m.step === 'forget' ? s.past.slice(0, -1) : m.step === 'redo' ? [...s.past, now] : s.past
   const future = m.step === 'push' ? [] : m.step === 'undo' ? [now, ...s.future] : m.step === 'redo' ? s.future.slice(1) : s.future
   const open = s.open && next.nodes.some((n) => n.id === s.open) ? s.open : undefined

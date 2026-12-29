@@ -19,6 +19,17 @@ export function cleanName(name) {
 }
 const boardPath = (name) => path.join(home, cleanName(name) + EXT)
 const versionDir = (name) => path.join(home, '.versions', cleanName(name))
+/** The newest kind of file this app can read. Raise it, here and in src/store.ts, when an older app would lose something. */
+const FORMAT = 2
+/** What is saved of a board. Files with decisions or uses keep it under `content`: versions of the app from before those (1.12.2 and older) do not look at `format`, but find no board there and refuse the file, instead of saving it without them. */
+function packed({ nodes, edges, decisions, uses }) {
+  const extra = { ...(decisions?.length ? { decisions } : {}), ...(uses && Object.keys(uses).length ? { uses } : {}) }
+  return Object.keys(extra).length ? { format: 2, content: { nodes, edges, ...extra } } : { format: 1, board: { nodes, edges } }
+}
+function unpacked(f) {
+  if (f.format > FORMAT) throw new Problem(422, 'This board was saved by a newer version of Architecture board. Update the app to open it. Nothing was changed.')
+  return checkBoard(f.content ?? f.board ?? f)
+}
 const checkBoard = (b) => { if (!Array.isArray(b?.nodes) || !Array.isArray(b?.edges)) throw new Problem(400, 'This is not an architecture board.'); return b }
 
 /** Writes beside the file and then swaps it in, so a crash never leaves half a board. */
@@ -58,9 +69,9 @@ export async function list() {
 export async function read(name) {
   const f = await readJson(boardPath(name))
   if (!f) throw new Problem(404, `There is no board called “${name}”.`)
-  return { name: cleanName(name), rev: f.rev ?? 0, board: checkBoard(f.board ?? f) }
+  return { name: cleanName(name), rev: f.rev ?? 0, board: unpacked(f) }
 }
-const pack = (rev, board) => ({ app: 'architecture-board', format: 1, rev, board: { nodes: board.nodes, edges: board.edges } })
+const pack = (rev, board) => ({ app: 'architecture-board', rev, ...packed(board) })
 
 export const create = (name, board) => lock(cleanName(name), async () => {
   if ((await list()).some((f) => f.name.toLowerCase() === cleanName(name).toLowerCase())) throw new Problem(409, `There is already a board called “${name}”.`)
@@ -72,13 +83,13 @@ export async function versions(name) {
   const dir = versionDir(name)
   if (!(await exists(dir))) return []
   const all = await Promise.all((await fs.readdir(dir)).filter((f) => f.endsWith('.json')).map(async (f) => {
-    try { const v = await readJson(path.join(dir, f)); return { id: f.slice(0, -5), time: v.time, label: v.label, kind: v.kind, by: v.by, parts: v.board.nodes.filter((n) => n.type === 'part').length } } catch { return null }
+    try { const v = await readJson(path.join(dir, f)); return { id: f.slice(0, -5), time: v.time, label: v.label, kind: v.kind, by: v.by, parts: (v.content ?? v.board).nodes.filter((n) => n.type === 'part').length } } catch { return null }
   }))
   return all.filter(Boolean).sort((a, b) => b.id.localeCompare(a.id))
 }
 async function keep(name, board, { label, kind, by }) {
   const time = new Date().toISOString(), id = `${time.replace(/[:.]/g, '-')}-${randomBytes(2).toString('hex')}`
-  await writeSafe(path.join(versionDir(name), id + '.json'), { time, label, kind, by, board: { nodes: board.nodes, edges: board.edges } })
+  await writeSafe(path.join(versionDir(name), id + '.json'), { time, label, kind, by, ...packed(board) })
   if (kind === 'auto') {
     const old = (await versions(name)).filter((v) => v.kind === 'auto').slice(AUTO_KEEP)
     for (const v of old) await fs.rm(path.join(versionDir(name), v.id + '.json'), { force: true })
@@ -89,7 +100,8 @@ export async function version(name, id) {
   if (!/^[\dTZ-]+-[0-9a-f]{4}$/.test(id)) throw new Problem(400, 'That version id is not valid.')
   const v = await readJson(path.join(versionDir(name), id + '.json'))
   if (!v) throw new Problem(404, 'That version no longer exists.')
-  return { id, ...v }
+  const { format, content, ...rest } = v
+  return { id, ...rest, board: unpacked(v) }
 }
 const who = (by) => (by === 'Claude' ? 'Claude' : 'You')
 
@@ -97,6 +109,8 @@ const who = (by) => (by === 'Claude' ? 'Claude' : 'You')
 export const save = (name, rev, board, by) => lock(cleanName(name), async () => {
   checkBoard(board)
   const now = await read(name)
+  // From something that does not know about decisions: they stay as they are.
+  board = { ...board, decisions: board.decisions ?? now.board.decisions, uses: board.uses ?? now.board.uses }
   if (rev !== now.rev) {
     await keep(name, board, { label: 'Changes from another window', kind: 'safety', by: who(by) })
     throw new Problem(409, 'This board was changed in another window.', now)
