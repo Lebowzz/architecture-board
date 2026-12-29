@@ -4,8 +4,9 @@ import { create } from 'zustand'
 import type { ReactFlowInstance } from '@xyflow/react'
 import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
 import { inOrder, abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data, type Pin, PIN, PINS, pinKinds, uid, views } from './store'
-import { ANSWER, CHOICES, QUESTION, REASON, asks, bare, fromNotes, isDecided, isEmpty, isOpen, whyOf, type Choice, type Decision } from './decisions'
+import { ANSWER, CHOICES, QUESTION, REASON, asks, bare, fromNotes, isDecided, isDue, isEmpty, isOpen, whyOf, type Choice, type Decision } from './decisions'
 import { aboutOf } from './deciding'
+import { keepPlace, lookedBack } from './lookback'
 import { build, type Plan } from './build'
 import { costOf, many } from './costs'
 import { claudeCost, notesOut as pinsOut } from './costargs'
@@ -115,7 +116,7 @@ const short = (v: unknown, what: string, max: number) => { const t = text(v, wha
 const asNote = (kind: string, t: string) => { if (kind === 'decision') short(t, 'An answer', ANSWER) }
 const decisionOut = (d: Decision) => {
   const { choices, picked, suggested, on, was, status, ...rest } = d, n = nodesNow().find((m) => m.id === on)
-  return { ...rest, on: n && on, about: n ? n.data.label : aboutOf(d, nodesNow()), ...(status ? { why_status: true } : {}), open: isOpen(d), choices: choices.map((c) => ({ ...c, ...(c.id === picked ? { chosen: true } : {}), ...(c.id === suggested ? { suggested: true } : {}) })) }
+  return { ...rest, on: n && on, about: n ? n.data.label : aboutOf(d, nodesNow()), ...(status ? { why_status: true } : {}), open: isOpen(d), ...(isDue(d) ? { look_back_now: true } : {}), choices: choices.map((c) => ({ ...c, ...(c.id === picked ? { chosen: true } : {}), ...(c.id === suggested ? { suggested: true } : {}) })) }
 }
 const newPins = (v: unknown): Pin[] | undefined => { if (v === undefined) return undefined; if (!Array.isArray(v) || v.length > PINS) throw new Refuse(`short_notes must be a list of up to ${PINS}.`); return v.length ? v.map((p) => { const kind = pinKind(p?.kind), text = pinText(p?.text); asNote(kind, text); return costed(p, { id: uid(), kind, text }) }) : undefined }
 
@@ -242,6 +243,19 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     if (!n) S().say(`${next.picked ? 'Decided' : 'Still open'}: ${next.picked ? choices.find((c) => c.id === next.picked)!.text : asks(next)}`, true)
     return decisionOut(S().decisions.find((d) => d.id === next.id)!)
   },
+  look_back: async (a) => {
+    const S = useBoard.getState, was = S().decisions.find((d) => d.id === a.id)
+    if (!was) throw new Refuse('There is no decision with that id. get_board shows them as decisions.', 'not_found')
+    const learned = a.learned === undefined ? undefined : short(a.learned, 'learned', REASON) ?? ''
+    let next: Decision
+    try { next = lookedBack(was, { ...a, learned }) } catch (e) { throw new Refuse((e as Error).message) }
+    const n = nodesNow().find((m) => m.id === was.on)
+    if (n) { await show([rect(n.id)]); await toNode(n.id); await press() }
+    if (S().decisions.find((d) => d.id === was.id) !== was) throw new Refuse('The user just changed this decision. Read it again with get_board first.', 'failed')
+    S().setDecision(next)
+    if (!n) S().say(a.again ? `Open again: ${asks(next)}` : 'Looked back at a decision', true)
+    return decisionOut(S().decisions.find((d) => d.id === next.id)!)
+  },
   add_many: async (a) => {
     const list = (v: unknown, what: string): any[] => { if (v === undefined) return []; if (!Array.isArray(v) || v.length > 200) throw new Refuse(`${what} must be a list of up to 200.`); return v }
     const opt = (v: unknown, what: string) => (v === undefined ? undefined : need(v, what)), base = (x: any) => ({ ...details(x), label: need(x?.name, 'name'), pins: newPins(x.short_notes) })
@@ -338,8 +352,10 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     const n = node(a.id), old = node(a.of)
     if (n.type !== 'part' || old.type !== 'part' || n.id === old.id || projectOf(nodesNow(), n.id)?.id !== projectOf(nodesNow(), old.id)?.id) throw new Refuse('id and of must be two different components of the same project.')
     await show([rect(n.id), rect(old.id)]); await toNode(n.id); await press(); await toNode(old.id); await press()
-    useBoard.getState().takePlace(n.id, old.id); await wait(80); await show([rect(n.id)])
-    return { id: n.id, connections: useBoard.getState().edges.filter((e) => e.source === n.id || e.target === n.id).length }
+    useBoard.getState().takePlace(n.id, old.id)
+    const made = a.decision ? keepPlace(useBoard.getState().toast!.place!) : undefined
+    await wait(80); await show([rect(n.id)])
+    return { id: n.id, ...(made ? { decision: decisionOut(useBoard.getState().decisions.find((d) => d.id === made)!) } : {}), connections: useBoard.getState().edges.filter((e) => e.source === n.id || e.target === n.id).length }
   },
   focus: async (a) => {
     const ids = idList(a.ids ?? [], 0).map((i) => node(i).id)
@@ -406,11 +422,11 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
   },
   restore_version: async (a) => { await toElement(document.querySelector('[data-do="versions"]')); return { restored: await useDisk.getState().restore(need(a.id, 'id'), 'Claude') } },
 }
-const onBoard = new Set(['decide', 'add_note', 'edit_note', 'add_many', 'add_component', 'add_area', 'add_project', 'update', 'move', 'new_project_from', 'add_library', 'move_project', 'take_place', 'put_back_project', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
+const onBoard = new Set(['decide', 'look_back', 'add_note', 'edit_note', 'add_many', 'add_component', 'add_area', 'add_project', 'update', 'move', 'new_project_from', 'add_library', 'move_project', 'take_place', 'put_back_project', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
 const words: Record<string, string> = {
   get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', new_project_from: 'Starting a project', add_library: 'Adding a library', move_project: 'Moving a project', take_place: 'Replacing a component', connect: 'Connecting',
   update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', set_view: 'Changing the view', get_steps: 'Reading the steps', set_steps: 'Writing the steps', show_steps: 'Opening the steps', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
-  decide: 'Writing a decision', add_note: 'Writing a note', edit_note: 'Editing a note', add_many: 'Adding several things', tidy: 'Tidying up',
+  decide: 'Writing a decision', look_back: 'Looking back', add_note: 'Writing a note', edit_note: 'Editing a note', add_many: 'Adding several things', tidy: 'Tidying up',
   save_version: 'Saving a version', list_versions: 'Reading versions', restore_version: 'Going back to a version', put_back_project: 'Putting a project back',
 }
 /** Fits the whole board in the window. */
@@ -425,7 +441,7 @@ function beyond(cmd: string, args: unknown) {
   if (!onBoard.has(cmd)) return false
   const seen = within(s), here = new Set([...seen.nodes, ...seen.edges].map((x) => x.id)), all = new Set([...s.nodes, ...s.edges].map((x) => x.id))
   const some = (v: unknown): boolean => (typeof v === 'string' ? all.has(v) && !here.has(v) : v && typeof v === 'object' ? Object.values(v).some(some) : false)
-  return some([args, cmd === 'decide' && s.decisions.find((d) => d.id === (args as { id?: string })?.id)?.on])
+  return some([args, (cmd === 'decide' || cmd === 'look_back') && s.decisions.find((d) => d.id === (args as { id?: string })?.id)?.on])
 }
 async function run(m: { id: string; cmd: string; args: any; board?: string; by: string }) {
   clearTimeout(rest)

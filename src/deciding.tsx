@@ -1,8 +1,9 @@
 // One decision, open in the panel on the right: the question, the choices, and why.
 import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
-import { ANSWER, CHOICES, QUESTION, REASON, bare, follow, isEmpty, pickOf, type Choice, type Decision } from './decisions'
+import { ANSWER, CHOICES, QUESTION, REASON, again, bare, follow, isEmpty, pickOf, type Choice, type Decision } from './decisions'
 import { keepOrder } from './gap'
+import { LookBack } from './lookback'
 import { PinIcon } from './pins'
 import { full, projectOf, uid, useBoard, type BNode, type Board } from './store'
 
@@ -22,7 +23,7 @@ export function Field({ value, max, set, empty, ...rest }: { value: string; max:
   const [draft, setDraft] = useState<string>(), now = draft ?? value
   const leave = () => { setDraft(undefined); if (draft === undefined) return; if (!draft.trim() && empty) empty(); else if (draft !== draft.trim()) set(draft.trim()) }
   return <><textarea {...rest} rows={1} maxLength={Math.max(max, value.length)} value={now} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }} onChange={(e) => { const t = e.target.value.replace(/\n/g, ' '); setDraft(t); if (t.trim() || !empty) set(t) }} onBlur={leave} />
-    {value.length > max && <small className="long">From an older note, so it is longer than {max} characters. It stays whole until you change it.</small>}</>
+    {value.length > max && <small className="long">This is longer than {max} characters. It stays whole until you change it.</small>}</>
 }
 
 export function DecisionPanel({ d }: { d: Decision }) {
@@ -31,14 +32,14 @@ export function DecisionPanel({ d }: { d: Decision }) {
   // Choosing something else on the board shows that.
   const picked = nodes.filter((n) => n.selected).map((n) => n.id).join(), was = useRef(picked)
   useEffect(() => { if (picked !== was.current && picked && picked !== d.on) useDeciding.setState({ id: undefined }); was.current = picked }, [picked])
-  const save = (next: Partial<Decision>, typing?: string) => S.setDecision(bare({ ...d, ...next }), typing), change = (c: Choice, to: Partial<Choice>, typing: string) => save({ choices: d.choices.map((x) => (x.id === c.id ? bare({ ...c, ...to }) : x)) }, `${c.id} ${typing}`)
+  const save = (next: Partial<Decision>, typing?: string) => S.setDecision(bare({ ...d, ...next }), typing), decideAgain = () => { S.setDecision(again(d)); head.current?.focus() }, change = (c: Choice, to: Partial<Choice>, typing: string) => save({ choices: d.choices.map((x) => (x.id === c.id ? bare({ ...c, ...to }) : x)) }, `${c.id} ${typing}`)
   const remove = () => { S.removeDecision(d.id); openDecision() }
   const without = (c: Choice) => { const next = { choices: d.choices.filter((x) => x.id !== c.id), picked: d.picked === c.id ? undefined : d.picked, suggested: d.suggested === c.id ? undefined : d.suggested }; if (isEmpty({ ...d, ...next })) remove(); else save(next) }
   const add = () => { const text = more.trim(); if (!text) return; save({ choices: [...d.choices, { id: uid(), text }] }); setMore('') }
   return (
     <aside className="details deciding" aria-label="Decision">
       <div className="row head"><h2 ref={head} tabIndex={-1}>{d.status ? 'Why this status' : about ? <>Decision on {about}</> : 'Decision'}</h2><button data-do="close-decision" onClick={() => openDecision()}>Back</button></div>
-      {d.status ? <p className="noteon">{about}</p> : <><label htmlFor="dec-question">Question</label><Field id="dec-question" className="decquestion" aria-label="Question" placeholder="What do you have to choose?" max={QUESTION} value={d.question ?? ''} set={(question) => save({ question }, 'question')} empty={d.choices.length ? undefined : remove} /></>}
+      {d.status ? <p className="noteon">{about}</p> : <><label htmlFor="dec-question">Question</label><Field id="dec-question" className="decquestion" aria-label="Question" placeholder="What do you have to choose?" max={QUESTION} value={d.question ?? ''} set={(question) => save({ question }, 'question')} empty={d.choices.length || d.before ? undefined : remove} /></>}
       <h3>{d.status ? 'Status' : 'Choices'}</h3>
       <ul className="choices">{d.choices.map((c) => {
         const on = c.id === chosen?.id, why = (side: 'yes' | 'no', label: string) => <div className="why"><span aria-hidden="true">{label}</span><Field aria-label={`${label}: ${c.text}`} placeholder="A few words, or leave it empty" max={REASON} value={c[side] ?? ''} set={(t) => change(c, { [side]: t }, side)} /></div>
@@ -47,11 +48,12 @@ export function DecisionPanel({ d }: { d: Decision }) {
           {c.id === d.suggested && !chosen && <p className="suggests">Claude suggests this</p>}
           {/* After choosing, why yes is about the winner and why not about the others. */}
           {(!chosen || on || c.yes) && why('yes', 'Why yes')}{!d.status && (!chosen || !on || c.no) && why('no', 'Why not')}
-          {!d.status && <button className={chosen ? '' : 'solid'} data-do="choose" aria-pressed={on} aria-label={on ? `${c.text} is chosen. Press to open the question again` : `Choose ${c.text}`} onClick={() => save({ picked: on ? undefined : c.id })}>{on ? 'Chosen' : 'Choose this'}</button>}
+          {!d.status && <button className={chosen ? '' : 'solid'} data-do="choose" aria-pressed={on} aria-label={on ? `${c.text} is chosen. Press to take that back` : `Choose ${c.text}`} onClick={() => save({ picked: on ? undefined : c.id })}>{on ? 'Chosen' : 'Choose this'}</button>}
         </li> })}</ul>
       {!d.status && (d.choices.length < CHOICES ? <><form className="noteadd" onSubmit={(e) => { e.preventDefault(); add() }}><input id="new-choice" aria-label={d.choices.length ? 'Another choice' : 'A choice'} placeholder={d.choices.length ? 'Another choice' : 'A choice'} maxLength={ANSWER} value={more} onChange={(e) => setMore(e.target.value)} /><button data-do="add-choice" disabled={!more.trim()}>Add</button></form>
         {d.choices.length < 2 && <p className="hintline">One choice is enough, if there was nothing else to choose from.</p>}</> : <p className="hintline">Five choices is the most.</p>)}
       {d.date && <p className="hintline">{chosen ? 'Decided' : 'Asked'} on {dayText(d.date)}</p>}
+      {!d.status && <LookBack d={d} put={S.setDecision} again={decideAgain} />}
       <div className="foot"><button className="danger" data-do="remove-decision" onClick={remove}>Remove this decision</button></div>
     </aside>
   )

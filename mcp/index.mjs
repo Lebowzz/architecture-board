@@ -298,6 +298,14 @@ const commands = [
     pick: z.string().optional().describe('Text or id of the choice the user made. ONLY after the user said so. "" opens the question again, also only when the user wants it'),
     remove: z.boolean().optional().describe('Remove this decision. Only when the user asks, or for a mistake of yours'),
   }],
+  ['look_back', 'Write down how a decision turned out, or open it again. Record how something turned out, or what was learned, ONLY after the user said so: never judge it yourself, and never ask for it more than once. Leaving it empty is fine. again opens the question again, only when the user wants that: the old answer, its reason and how it turned out stay under before, the latest first. Then use decide for the new choices. In get_board, look_back_now: true means the day of the reminder has come: you may mention it when you talk about that part. Returns the decision.', changes, {
+    id: id.describe('Id of the decision, from decisions in get_board'),
+    turned: z.enum(['right', 'partly', 'wrong', '']).optional().describe('How it turned out, in the words of the user. "" clears it'),
+    learned: z.string().max(60, 'What was learned is one short line of up to 60 characters. Shorten it.').optional().describe('What the user learned, at most 60 characters, such as "Two people saved over each other". "" clears it'),
+    before: z.number().int().min(1).optional().describe('To say this about an earlier answer instead: 1 is the latest one in before, 2 the one before that'),
+    remind: z.enum(['3 months', '1 year', '']).optional().describe('When to look back at it, counted from today. It then moves to Look back in the list of the user. "" for never'),
+    again: z.boolean().optional().describe('Open the question again. With turned or learned, those go with the old answer'),
+  }],
   ['add_many', 'Add projects, areas, components and connections in one call, as one step to undo. Much faster than one at a time, so use it for more than about three things. Give things a ref of your own, such as "db", and use refs or existing ids for in, from and to. If anything is wrong, nothing is added. Returns ref, id, name and kind of each.', adds, {
     projects: z.array(z.strictObject({ ref, name, color, notes, short_notes: shortNotes })).max(200).optional(),
     areas: z.array(z.strictObject({ ref, kind: name.describe('Area kind from list_kinds'), name, in: into, short_notes: shortNotes })).max(200).optional().describe('An area inside another one comes after it in the list'),
@@ -308,7 +316,7 @@ const commands = [
   ['connect', 'Draw a connection between two items. Returns its id, and the names of both ends.', adds, { from: id, to: id, label, dashed }],
   ['update_connection', 'Change the label or line style of a connection, or reverse its direction with flip: true.', changes, { id: id.describe('Connection id'), label, dashed, flip: z.boolean().optional() }],
   ['remove', 'Delete components, boxes or connections. Deleting a box deletes everything inside it. For one component, join: true also connects what was before it to what came after it.', sets, { ids: z.array(id).min(1), join: z.boolean().optional() }],
-  ['take_place', 'Replace one component by another in the same project: id takes over all connections of the other one, which is then removed. Use this instead of deleting and connecting again.', changes, { id: id.describe('Component that stays'), of: id.describe('Component that goes') }],
+  ['take_place', 'Replace one component by another in the same project: id takes over all connections of the other one, which is then removed. Use this instead of deleting and connecting again.', changes, { id: id.describe('Component that stays'), of: id.describe('Component that goes'), decision: z.boolean().optional().describe('Also write it down as a decision: the new one is the answer, and the old one was before it. Only when the user wants that. One step to undo') }],
   ['focus', 'Move the user\'s view to these items, to show them what you are talking about. An empty list shows the whole board.', shows, { ids: z.array(id) }],
   ['set_view', 'Switch what the user sees. flow shows each project as steps from left to right, worked out from the connections. boxes shows which area each component is in, where the user placed it. services lists everything that does work (tools, APIs, workflows, timer jobs, code), with what starts it, what it does, what it touches and what it gives back, worked out from connections and steps. Nothing on the board changes.', shows, { view: z.enum(['flow', 'services', 'boxes']), structure_only: z.boolean().optional().describe('Only for flow: show only resources and how they connect, without tools, code and details'), side_by_side: z.boolean().optional().describe('Only for flow: projects next to each other (true) or one below the other (false). Leave out to keep what the user chose') }],
   ['move_project', 'Change the order of the projects in the flow and services views. Puts a project before another one, or last without before. Returns the new order. The boxes view stays as it is.', changes, { id: id.describe('Project id'), before: id.optional().describe('Project id to put it in front of') }],
@@ -337,6 +345,7 @@ const server = new McpServer(
 - The app adds up costs itself. Put each price on the part it is for, with amount, unit and per, and never write a total by hand. A price you found is an estimate. Ask the user how many orders, calls or users there are a month; never assume it.
 - For something decided or still open, use decide: the question, the choices and short reasons that came up. Do write down why, in a few words.
 - Mark a choice as chosen (pick) only after the user said it is their choice. Until then, only suggest it.
+- How a decision turned out is for the user to say. Record it with look_back only after they said so.
 - Before a group of actions, use say to tell the user what you are about to do.
 - Call save_version before big changes.
 - Use screenshot at the end to check the result.

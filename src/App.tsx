@@ -10,6 +10,7 @@ import { download, picture } from './picture'
 import { example } from './example'
 import { Notes, NotesEditor, goTo as goToNote } from './notespanel'
 import { CostDialog } from './costview'
+import { PlaceOffer } from './lookback'
 import { DecisionPanel, Field, openDecision, turnInto, turnsInto, useDeciding } from './deciding'
 import { REASON, whyOf } from './decisions'
 import { UpdateButton, UpdateDialog, UpdateNotice, look, useUpdates } from './updates'
@@ -249,8 +250,11 @@ function Ask({ q, done }: { q: { title: string; value: string; go: (v: string) =
 
 function Toast() {
   const t = useBoard((s) => s.toast)
-  useEffect(() => { if (!t) return; const id = setTimeout(() => useBoard.getState().hush(), 6000); return () => clearTimeout(id) }, [t])
-  return <div className="toast" role="status">{t && <div><span>{t.text}</span>{t.undo && <button onClick={() => useBoard.getState().undo()}>Undo</button>}</div>}</div>
+  // One that asks something waits longer, and as long as the pointer or the keys are on it.
+  const [on, setOn] = useState(false)
+  useEffect(() => { if (!t || on) return; const id = setTimeout(() => useBoard.getState().hush(), t.place ? 15000 : 6000); return () => clearTimeout(id) }, [t, on])
+  useEffect(() => { if (!t) setOn(false) }, [t])
+  return <div className="toast" role="status">{t && <div onPointerEnter={() => setOn(true)} onPointerLeave={() => setOn(false)} onFocus={() => setOn(true)} onBlur={() => setOn(false)}><span>{t.text}</span>{t.place && <PlaceOffer place={t.place} />}{t.undo && <button onClick={() => useBoard.getState().undo()}>Undo</button>}</div>}</div>
 }
 
 function Find() {

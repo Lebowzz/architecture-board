@@ -39,7 +39,7 @@ export const isOpen = (d: Decision) => !d.status && !pickOf(d)
 /** A status without a reason is already on the component, and says nothing more. */
 export const isDecided = (d: Decision) => (d.status ? !!pickOf(d)?.yes : !!pickOf(d))
 /** What is asked, also when only the choices were written down. */
-export const asks = (d: Decision) => d.question || (d.choices.length ? `${d.choices.map((c) => c.text).join(' or ')}?` : '')
+export const asks = (d: Decision) => d.question || (d.choices.length ? `${d.choices.map((c) => c.text).join(' or ')}?` : d.before?.length ? `What instead of ${d.before[0].answer}?` : '')
 export const isEmpty = (d: Decision) => !d.question?.trim() && !d.choices.length && !d.before?.length
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined), day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) ? v : undefined)
@@ -110,6 +110,34 @@ export function withWhy(list: Decision[], n: BNode, why: string, id: string): De
   const next = { ...d, picked: status, choices }
   if (!choices.some((c) => c.yes) && !d.before?.length) return list.filter((x) => x !== was)
   return was ? list.map((x) => (x === was ? next : x)) : [...list, next]
+}
+
+// ---- Looking back
+/** The same day some months on, or the last day of that month. Only whole days, so the clock and the time zone do not matter. */
+export function later(from: string, months: number) {
+  const [y, m, d] = from.split('-').map(Number), all = y * 12 + m - 1 + months, year = Math.floor(all / 12), month = (all % 12) + 1, last = new Date(year, month, 0).getDate()
+  return `${year}-${String(month).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
+}
+/** The day to look back at it has come. */
+export const isDue = (d: Decision, now = today()) => !d.status && isDecided(d) && !!d.look_back && d.look_back <= now
+export type Outcome = { turned?: Turned; learned?: string }
+/** How it turned out. That is also what the reminder was for, once its day has come. */
+export const withOutcome = (d: Decision, o: Outcome): Decision => bare({ ...d, ...o, look_back: isDue(d) && (o.turned || o.learned) ? undefined : d.look_back })
+const earlier = (d: Decision): Before => { const c = pickOf(d)!; return bare({ answer: c.text, why: c.yes, date: d.date, until: today(), turned: d.turned, learned: d.learned }) }
+/** Opens the question again. The answer there was goes under Before this, the latest first. */
+export const again = (d: Decision): Decision => (pickOf(d) ? bare({ ...d, picked: undefined, suggested: undefined, turned: undefined, learned: undefined, look_back: undefined, before: [earlier(d), ...(d.before ?? [])] }) : d)
+/** What is saved after a change. Another answer has a day of its own, and how the old one turned out stays with the old one. */
+export function settled(was: Decision | undefined, d: Decision): Decision {
+  if (was && pickOf(was)?.id === pickOf(d)?.id) return d
+  const next = was && pickOf(was) && (d.turned || d.learned) ? { ...d, turned: undefined, learned: undefined, look_back: undefined, before: [earlier(was), ...(d.before ?? [])] } : d
+  return bare({ ...next, date: today(), look_back: pickOf(next) ? next.look_back : undefined })
+}
+/** One component took the place of another: the new one is the answer now, and the old one was before it. A decision that had the old one as its answer goes on, and otherwise there is a new one. */
+export function replaced(list: Decision[], from: { id: string; name: string }, to: { id: string; name: string }, id: string): { list: Decision[]; id: string } {
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase(), was = list.find((d) => !d.status && (d.on === from.id || d.on === to.id) && same(pickOf(d)?.text ?? '', from.name)), had = was?.choices.find((c) => same(c.text, to.name))
+  if (!was || (!had && was.choices.length >= CHOICES)) return { id, list: [...list, { id, on: to.id, choices: [{ id: 'a', text: to.name }], picked: 'a', date: today(), before: [{ answer: from.name, until: today() }] }] }
+  const pick = had ?? { id, text: to.name }, next = bare({ ...again(was), on: to.id, was: undefined, choices: had ? was.choices : [...was.choices, pick], picked: pick.id, date: today() })
+  return { id: was.id, list: list.map((d) => (d === was ? next : d)) }
 }
 
 /** For a copy that goes to another board: the decisions about what is copied, and those that choose between projects in it. */
