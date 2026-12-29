@@ -1,5 +1,5 @@
 // Costs that Claude writes. What it found is an estimate until the person says otherwise.
-import { bare, costOf, readCost, sameCost, unitOf, perOf, withCost, readFields, type Cost } from './costs'
+import { bare, costOf, readCost, sameCost, unitOf, perOf, withCost, readFields, retyped, type Cost } from './costs'
 import type { Data, Pin } from './store'
 
 const parts = ['amount', 'to', 'unit', 'per', 'estimate'] as const
@@ -8,7 +8,7 @@ export function claudeCost(a: any, next: Pin, was: Pin | undefined, refuse: (why
   if (next.kind !== 'cost') { if (given.length) throw refuse(`${given[0]} is only for a note of kind cost.`); return bare(next) }
   const r = readCost(next.text), old = was && costOf(was), before = was && readCost(was.text), kept = !!old && sameCost(before!.got, r.got) && before!.why === r.why
   // An older note, or one the person left out, only counts once it is given an amount.
-  if (!given.length) { if (kept || (was?.kind === 'cost' && !old)) return next; return r.cost ? withCost(next, { ...r.cost, estimate: true }) : bare(next) }
+  if (!given.length) { if (kept || (was?.kind === 'cost' && !old)) return was?.out ? retyped(was, next.text) : next; return r.cost ? withCost(next, { ...r.cost, estimate: true }) : bare(next) }
   if (/total/.test(r.why ?? '')) throw refuse('This reads like a total. The app adds up the parts itself, so put each price on the part it is for.')
   if (a.estimate !== undefined && typeof a.estimate !== 'boolean') throw refuse('estimate must be true or false.')
   const unit = a.unit === undefined ? undefined : unitOf(String(a.unit)), per = a.per === undefined ? undefined : perOf(String(a.per))

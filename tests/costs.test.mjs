@@ -55,6 +55,7 @@ assert.equal(total([part('a')], {}, [pin('€25 a month')]).sums[0].amount, 25, 
 // ---- Notes
 const p = pin('€40 a month'), fixed = { ...p, estimate: true }
 assert.equal(costOf(retyped(fixed, '€40 a month, mail')).estimate, true, 'a correction stays while the amount is the same'); assert.equal(costOf(retyped(p, '€45 a month')).amount, 45); assert.equal(costOf(retyped(p, '€4 a mo')).amount, 4); assert.equal(costOf(retyped(p, 'Cheap')), undefined); assert.equal(costOf(retyped({ id: 'x', kind: 'cost', text: '€4 a month' }, '€45 a month')), undefined, 'an old note still waits for a yes')
+const off = { ...p, out: true }; assert.equal(costOf(off), undefined); assert.deepEqual(readFields(off), { amount: 40, unit: 'EUR', per: 'month', date: '2026-11-12', out: true }); assert.equal(retyped(off, '€45 a month').amount, undefined); assert.equal(retyped(off, '€45 a month').out, true)
 assert.equal(shownText(fixed), '€40 a month (estimate)'); assert.equal(shownText(pin('About €40 a month')), 'About €40 a month'); assert.equal(shownText(p), '€40 a month')
 assert.deepEqual(readFields({ kind: 'cost', amount: 5, unit: 'EUR', per: 'month', date: '2026-11-12' }), { amount: 5, unit: 'EUR', per: 'month', date: '2026-11-12' })
 for (const bad of [{ amount: -5 }, { amount: '5' }, { amount: 5, unit: 'xx' }, { amount: 5, to: 4 }, { amount: 5, per: '' }, { amount: NaN }, { amount: 1e12 }, { kind: 'risk' }]) assert.deepEqual(readFields({ kind: 'cost', unit: 'EUR', per: 'month', ...(bad.kind ? { amount: 5 } : {}), ...bad }), {}, JSON.stringify(bad))

@@ -156,6 +156,8 @@ Right-click a component, a connection, a project or the empty board to see what 
 
 Put a cost, a decision, a risk or a question right on what it is about, in a few words. **Notes** at the top lists all of them. Ask Claude to note something, and it writes it there for you.
 
+Costs add up by themselves. Beside each project stands what it costs each month and once, and how many of its parts have a cost at all. A price that is a guess makes the total "About", currencies are kept apart, and a cost nobody noted is "not known", never zero. For a price per order, the app asks once how many orders there are a month.
+
 ![The Notes panel lists the costs, decisions and questions of the board. The same notes stand beside the project's name and under the components.](docs/images/notes.png)
 
 ### Everything you can do
@@ -172,6 +174,8 @@ Put a cost, a decision, a risk or a question right on what it is about, in a few
 | Edit, mark as Keep, Rework, Drop or New | Click it and use the panel on the right |
 | Make main software stand out | Click the component and choose Main, Normal or Supporting. In Flow, main ones are bigger, and supporting ones move below |
 | Note a cost, a decision, a risk or a question | Click a component or a project, choose the kind under **Notes**, and type a few words. It stays in sight on the board: under a component in Flow, beside a project's name, and as small signs in Boxes. Notes are one short line, at most four on one thing |
+| Add up what a project costs | Type a cost as you would say it: "about €15 to €30 a month", "€0.30 per order", "$1,200 a year" or "8 days, once". The app shows what it understood as small buttons, so you can correct it. The total stands beside the project's name. Click it to see how it was made and what is missing |
+| Count older cost notes | Click **Add up** beside the project's name, and choose **Add it** for each one that is right. Leave out totals you wrote by hand, or they would count twice |
 | See all notes together | Choose **Notes** at the top. Pick a kind, such as Costs, and click a note to go to what it is about |
 | Mark a design pattern, such as Adapter | Click the component and choose it under **Pattern** |
 | Start from a popular library | Choose **Start from a library** on the left. LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK and Microsoft Agent Framework are ready, with what runs in which resource and what is inside |

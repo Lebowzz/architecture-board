@@ -41,7 +41,7 @@ export function headRoom(n: BNode) { const text = headOf(n.id, useBoard.getState
 function Pills({ h, room, where }: { h: Head; room: number; where: string }) {
   const n = h.pills.findLastIndex((_, i) => headWide(h, i + 1) <= room) + 1
   if (h.ask) return where === 'inshot' ? null : <span className={where}><span className="pin"><PinIcon kind="cost" />{wide(h.ask) <= room && <span>{h.ask}</span>}</span></span>
-  return <span className={where}>{n ? h.pills.slice(0, n).map((p, i) => <span className="pin" key={i}><PinIcon kind="cost" /><span>{p}{i === n - 1 && h.gap && <small>{h.gap}</small>}</span></span>) : <span className="pin"><PinIcon kind="cost" /></span>}</span>
+  return <span className={where}>{n ? h.pills.slice(0, n).map((p, i) => <span className="pin" key={i}><PinIcon kind="cost" /><span>{p}{i === n - 1 && h.gap && <small>{' ' + h.gap}</small>}</span></span>) : <span className="pin"><PinIcon kind="cost" /></span>}</span>
 }
 export function HeadTotal({ id, text, label, width, up }: { id: string; text: string; label: string; width: number; up: number }) {
   const h: Head = JSON.parse(text), free = useBoard((s) => s.view === 'flow' && !s.across), room = (k: number) => (free ? Infinity : width / k - nameWide(label)), say = h.ask ?? `Total: ${h.pills.join('. ')}${h.gap ? `. ${h.gap}` : ''}`
@@ -63,7 +63,7 @@ export function UsesField({ name }: { name: string }) {
 export const understood = (r: Reading) => (r.cost ? `Understood: ${costText(r.cost)}${r.cost.estimate ? ', an estimate' : ''}` : r.either && r.got.unit ? `Is that ${r.either.map((a) => amountText({ amount: a, unit: r.got.unit! })).join(' or ')}?` : r.why!)
 export function CostChips({ n, p }: { n: BNode; p: Pin }) {
   const S = useBoard.getState(), counts = costOf(p), r = readCost(p.text), [draft, setDraft] = useState<Partial<Cost>>({}), [field, setField] = useState<'amount' | 'per'>(), [text, setText] = useState(''), [bad, setBad] = useState('')
-  const now: Partial<Cost> = counts ?? { ...r.got, ...draft }, whole = now.amount !== undefined && !!now.unit && !!now.per
+  const now: Partial<Cost> = counts ?? { ...(costOf({ ...p, out: false }) ?? r.got), ...draft }, whole = now.amount !== undefined && !!now.unit && !!now.per
   const pers = useBoard((s) => [...new Set(s.nodes.flatMap((m) => m.data.pins ?? []).flatMap((x) => costOf(x)?.per ?? []))].filter((x) => !['month', 'year', 'once'].includes(x)).sort().join('\n')), list = [...new Set(['month', 'year', 'once', ...pers.split('\n'), now.per ?? ''])].filter(Boolean)
   const put = (next: Pin) => S.setPins(n.id, (useBoard.getState().nodes.find((m) => m.id === n.id)?.data.pins ?? []).map((x) => (x.id === p.id ? next : x)))
   const take = (d: Partial<Cost>) => { const c = { ...now, ...d }; if (c.to === undefined) delete c.to; if (!c.estimate) delete c.estimate; if (c.amount !== undefined && c.unit && c.per) { put(withCost(p, c as Cost)); setDraft({}) } else setDraft({ ...draft, ...d }) }
@@ -78,15 +78,15 @@ export function CostChips({ n, p }: { n: BNode; p: Pin }) {
   return (
     <div className="understood" role="group" aria-label={`Cost as understood: ${p.text}`}>
       <div className="costchips">
-        {field === 'amount' ? type('Amount', '€40') : r.either && !counts && draft.amount === undefined && now.unit ? r.either.map((a) => <button type="button" key={a} data-amount={a} onClick={() => take({ amount: a })}>{amountText({ amount: a, unit: now.unit! })}</button>)
+        {field === 'amount' ? type('Amount', '€40') : r.either && now.amount === undefined && now.unit ? r.either.map((a) => <button type="button" key={a} data-amount={a} onClick={() => take({ amount: a })}>{amountText({ amount: a, unit: now.unit! })}</button>)
           : <button type="button" data-chip="amount" title="Correct the amount" onClick={() => start('amount')}>{now.amount === undefined ? 'How much?' : now.unit ? amountText(now as Cost) : `${now.amount}, which currency?`}</button>}
         {field === 'per' ? type('What it is paid for', 'order') : <select data-chip="per" aria-label="How often" title="Correct how often" value={now.per ?? ''} onChange={(e) => (e.target.value === '+' ? start('per') : take({ per: e.target.value }))}>
           {!now.per && <option value="">How often?</option>}{list.map((x) => <option key={x} value={x}>{often(x)}</option>)}<option value="+">For each…</option></select>}
         <button type="button" data-chip="estimate" aria-pressed={!!now.estimate} title={now.estimate ? 'Click when the price is certain' : 'Click when the price is not certain'} onClick={() => take({ estimate: !now.estimate })}>Estimate</button>
-        {counts ? <button type="button" className="quietly" data-chip="out" title="Keep the note, but do not add it up" onClick={() => put({ id: p.id, kind: p.kind, text: p.text, out: true })}>Leave out</button>
+        {counts ? <button type="button" className="quietly" data-chip="out" title="Keep the note, but do not add it up" onClick={() => put({ ...p, out: true })}>Leave out</button>
           : whole && <button type="button" className="solid" data-chip="in" onClick={() => take({})}>Add to the total</button>}
       </div>
-      {bad ? <p className="bad" role="alert">{bad}</p> : !counts && <p className="hintline">{p.out ? 'Left out of the total.' : `Not in the total. ${r.cost || (whole && r.either) ? 'Is this right?' : understood(r)}`}</p>}
+      {bad ? <p className="bad" role="alert">{bad}</p> : !counts && <p className="hintline">{p.out ? 'Left out of the total.' : `Not in the total. ${whole && (r.cost || r.either || p.out) ? 'Is this right?' : understood(r)}`}</p>}
       {counts && !['month', 'year', 'once'].includes(counts.per) && <UsesField name={many(counts.per)} />}
     </div>
   )

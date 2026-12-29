@@ -38,11 +38,11 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | Tool | What it does |
 |---|---|
 | `open_app` | Shows the board of this folder. Several open side by side |
-| `get_board` | Reads the projects, areas, components and connections |
+| `get_board` | Reads the projects, areas, components and connections, and what each project costs |
 | `list_kinds` | Lists the kinds of components and areas |
 | `add_component`, `add_area`, `add_project` | Add something to the board |
 | `add_many` | Adds many components and connections in one call, as one step to undo |
-| `add_note`, `edit_note` | Write, change or remove a short note, such as a cost or a decision |
+| `add_note`, `edit_note` | Write, change or remove a short note, such as a cost or a decision. A cost also takes `amount`, `to`, `unit`, `per` and `estimate`, so the app can add it up. Prices Claude finds are estimates. Only you can say that a price is certain, or how many orders there are a month (`uses_a_month`) |
 | `update` | Changes a component, area or project |
 | `move` | Moves or copies things into another box, alone or with everything that follows them |
 | `move_project` | Changes the order of the projects |

@@ -149,6 +149,8 @@ await test('lists every tool, with annotations', async () => {
   assert.equal(get('remove').annotations.destructiveHint, true);
   assert.deepEqual(get('add_component').inputSchema.required, ['kind', 'name']);
   assert.deepEqual(get('update').inputSchema.properties.status.enum, ['keep', 'rework', 'drop', 'new', 'undecided', '']);
+  assert.deepEqual(['amount', 'to', 'unit', 'per', 'estimate', 'uses_a_month'].filter((k) => !get('add_note').inputSchema.properties[k] || !get('edit_note').inputSchema.properties[k]), []);
+  assert.match(get('add_note').description, /never write a total yourself/);
   assert.match(client.getInstructions(), /get_board/);
 });
 
@@ -162,6 +164,7 @@ await test('a folder without a board does nothing until the user chose one', asy
   assert.equal(fake.received.pop().cmd, 'list_kinds');
   assert.equal(fake.to.pop(), undefined);
   assert.equal((await call('add_note', { on: 'c1', kind: 'cost', text: 'x'.repeat(61) })).isError, true, 'notes stay short');
+  for (const bad of [{ amount: '40' }, { amount: -1 }, { estimate: 'yes' }, { price: 40 }]) assert.equal((await call('add_note', { on: 'c1', kind: 'cost', text: '€40 a month', ...bad })).isError, true, JSON.stringify(bad));
   assert.equal(fake.received.length, 0);
   assert.equal((await call('use_boards', { names: ['Nope'] })).isError, true);
   assert.deepEqual(JSON.parse((await call('use_boards', { names: ['shop'] })).text).boards, ['Shop']);

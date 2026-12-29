@@ -143,10 +143,10 @@ export const costOf = (p: Costed & { kind?: string }): Cost | undefined => ((p.k
 /** Reads the cost fields of a saved note. A broken one is left out whole, so the note is shown but not added. */
 export function readFields(p: any): Costed {
   if (p?.kind !== 'cost') return {}
-  if (p.out === true) return { out: true }
+  const out = p.out === true ? { out: true } : {}
   const unit = typeof p.unit === 'string' ? unitOf(p.unit) : undefined, per = typeof p.per === 'string' ? perOf(p.per) : undefined
-  if (!okAmount(p.amount) || !unit || !per || (p.to !== undefined && (!okAmount(p.to) || p.to < p.amount))) return {}
-  return { amount: p.amount, ...(p.to === undefined || p.to === p.amount ? {} : { to: p.to }), unit, per, ...(p.estimate === true ? { estimate: true } : {}), ...(/^\d{4}-\d\d-\d\d$/.test(p.date) ? { date: p.date } : {}) }
+  if (!okAmount(p.amount) || !unit || !per || (p.to !== undefined && (!okAmount(p.to) || p.to < p.amount))) return out
+  return { ...out, amount: p.amount, ...(p.to === undefined || p.to === p.amount ? {} : { to: p.to }), unit, per, ...(p.estimate === true ? { estimate: true } : {}), ...(/^\d{4}-\d\d-\d\d$/.test(p.date) ? { date: p.date } : {}) }
 }
 /** A note without its cost, for when it is left out or stops being a cost. */
 export const bare = <P extends Costed>(p: P): P => { const { amount: _a, to: _t, unit: _u, per: _p, estimate: _e, date: _d, out: _o, ...rest } = p; return rest as P }
@@ -155,10 +155,10 @@ export const today = () => { const d = new Date(); return `${d.getFullYear()}-${
 /** The text of a note was changed: it counts with what it says now. What was corrected by hand stays while the text says the same. */
 export function retyped<P extends Costed & { text: string }>(was: P, text: string): P {
   const next = { ...was, text }
-  if (!costOf(was)) return next
+  if (was.amount === undefined) return next
   const old = readCost(was.text), now = readCost(text)
   if (sameCost(old.got, now.got) && old.why === now.why) return next
-  return now.cost ? withCost(next, now.cost) : bare(next)
+  return was.out ? { ...bare(next), out: true } : now.cost ? withCost(next, now.cost) : bare(next)
 }
 
 // ---- Writing amounts
