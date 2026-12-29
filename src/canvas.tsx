@@ -70,7 +70,7 @@ export const Box = memo(({ id, type, data, selected, width }: NodeProps<BNode>) 
         {data.guide.columns.map((c, i) => <div key={i} className="column" style={{ left: c.x, width: c.w, bottom: data.guide!.band ? `calc(100% - ${data.guide!.band.y}px)` : 0 }}><b>{c.name}</b></div>)}
         {data.guide.band && <div className="band" style={{ top: data.guide.band.y }}><b>{data.guide.band.name}</b></div>}
       </div>}
-      <div className="boxhead">{!isProject && <AreaIcon id={data.kind} />}<span>{data.label}</span><HeadPins data={data} width={width} /></div>
+      <div className="boxhead">{!isProject && <AreaIcon id={data.kind} />}<span>{data.label}</span><HeadPins data={data} width={width} project={isProject ? id : undefined} up={style['--up' as keyof CSSProperties] as number} /></div>
       {empty && <p className="hint">Drag components here from the left, or from another project.</p>}
     </div>
   )

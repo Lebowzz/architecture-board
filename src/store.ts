@@ -12,6 +12,7 @@ import { joined, joins, keepOrder, takeOver } from './gap'
 import { putBack, type PutBack } from './putback'
 import { askedProject } from './panes'
 import { tidy } from './tidy'
+import { readFields, type Costed } from './costs'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -23,7 +24,7 @@ export type Level = 'main' | 'normal' | 'minor'
 export const levels: { id: Level; name: string }[] = [{ id: 'main', name: 'Main' }, { id: 'normal', name: 'Normal' }, { id: 'minor', name: 'Supporting' }]
 /** A short note on something: one line, always in sight. */
 export type PinKind = 'cost' | 'decision' | 'risk' | 'question' | 'note'
-export type Pin = { id: string; kind: PinKind; text: string }
+export type Pin = { id: string; kind: PinKind; text: string } & /** Only on a cost */ Costed
 export const pinKinds: { id: PinKind; name: string; many: string }[] = [
   { id: 'cost', name: 'Cost', many: 'Costs' }, { id: 'decision', name: 'Decision', many: 'Decisions' }, { id: 'risk', name: 'Risk', many: 'Risks' },
   { id: 'question', name: 'Question', many: 'Questions' }, { id: 'note', name: 'Note', many: 'Other notes' },
@@ -174,7 +175,7 @@ function clone(board: Board, ids: Set<string>, keepFrom = true): Board & { map: 
 
 function readPins(v: unknown): Pin[] | undefined {
   if (!Array.isArray(v)) return undefined
-  const pins = v.filter((p) => typeof p?.id === 'string' && typeof p.text === 'string' && p.text.trim()).slice(0, PINS).map((p): Pin => ({ id: p.id, kind: pinKinds.find((k) => k.id === p.kind)?.id ?? 'note', text: p.text.slice(0, PIN) }))
+  const pins = v.filter((p) => typeof p?.id === 'string' && typeof p.text === 'string' && p.text.trim()).slice(0, PINS).map((p): Pin => ({ id: p.id, kind: pinKinds.find((k) => k.id === p.kind)?.id ?? 'note', text: p.text.slice(0, PIN), ...readFields(p) }))
   return pins.length ? pins : undefined
 }
 

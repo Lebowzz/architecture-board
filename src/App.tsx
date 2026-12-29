@@ -8,7 +8,8 @@ import { Box, Link, Part, Steps } from './canvas'
 import { ClaudeCursor, fit, listen, stage, useCursor } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
-import { Notes, NotesEditor } from './notespanel'
+import { Notes, NotesEditor, goTo as goToNote } from './notespanel'
+import { CostDialog } from './costview'
 import { UpdateButton, UpdateDialog, UpdateNotice, look, useUpdates } from './updates'
 import { graph, levelOf, opened, shown, within } from './flow'
 import { following } from './carry'
@@ -626,6 +627,7 @@ export function App() {
       <Held />
       <Picking />
       <PutBackDialog />
+      <CostDialog go={goToNote} />
       <Menu hide={hide} apart={(n) => void projectApart(n).catch(oops)} oops={oops} zoomTo={zoomTo} fit={() => void fit()} ownBoard={(n) => void ownBoard(n).catch(oops)} paste={copied ? () => pasteText(copied) : undefined} />
       <ClaudeCursor />
     </div>

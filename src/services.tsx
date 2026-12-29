@@ -1,6 +1,7 @@
 // The Services view: everything on the board that does work, what it does and what it touches, as one list.
 // It is worked out from the connections and the steps inside each component. Nothing here is saved.
 import { PinIcon } from './pins'
+import { shownText } from './costs'
 import { useState } from 'react'
 import { Shape, categories, kindOf } from './kinds'
 import { within } from './flow'
@@ -91,7 +92,7 @@ function Row({ s, go, does, gives }: { s: Service; go(n: BNode): void; does: boo
       <th scope="row"><div className="who">
         <span className={`mini c-${kind.cat}`} title={`${kind.name} (${categories.find((c) => c.id === kind.cat)?.name})`}><Shape kind={kind} /></span>
         <div><button onClick={(e) => { e.stopPropagation(); go(s.node) }}>{d.label}</button>{d.detail && <small>{d.detail}</small>}
-          {(d.status || pattern) && <span className="marks">{d.status && <em className={`s-${d.status}`}>{statuses.find((x) => x.id === d.status)!.name}</em>}{pattern && <em className="pat">{pattern.name}</em>}</span>}{!!d.pins?.length && <ul className="rownotes">{d.pins.map((p) => <li key={p.id} className={`n-${p.kind}`}><PinIcon kind={p.kind} />{p.text}</li>)}</ul>}</div>
+          {(d.status || pattern) && <span className="marks">{d.status && <em className={`s-${d.status}`}>{statuses.find((x) => x.id === d.status)!.name}</em>}{pattern && <em className="pat">{pattern.name}</em>}</span>}{!!d.pins?.length && <ul className="rownotes">{d.pins.map((p) => <li key={p.id} className={`n-${p.kind}`}><PinIcon kind={p.kind} />{shownText(p)}</li>)}</ul>}</div>
       </div></th>
       <td>{s.asks.map((a, i) => <Say key={i} {...a} />)}{s.callers.length > 0 && <small className="from-who">From {s.callers.join(', ')}</small>}</td>
       {does && <td>{d.stages?.length ? <><ol>{d.stages.map((g, i) => <li key={i}>{g.name}{g.loop && <small> (repeats)</small>}</li>)}</ol><small className="more">{s.count} steps{s.warns > 0 && <b> {s.warns} to know about</b>}</small></> : <>{d.notes && <p>{d.notes}</p>}{!d.notes && <small title="No steps added yet">–</small>}</>}</td>}

@@ -222,7 +222,15 @@ const detail = z.string().optional().describe('Short line shown on the component
 const notes = z.string().optional().describe('Longer background text. Hidden until the user opens the component, so use short_notes or add_note for what they should see');
 const noteKind = z.enum(['cost', 'decision', 'risk', 'question', 'note']);
 const noteText = z.string().max(60, 'A note is one short line of up to 60 characters. Shorten it.').describe('One short line, at most 60 characters and best under 35, such as "About €40 a month" or "One database for both". No full sentences, no reasons');
-const shortNotes = z.array(z.strictObject({ kind: noteKind, text: noteText })).max(4).optional().describe('Notes always shown on it. Few and short; most components need none');
+/** What a cost is, next to its text. */
+const cost = {
+  amount: z.number().min(0).max(1e9).optional().describe('Only for a cost: the number, so the app can add it up'),
+  to: z.number().min(0).max(1e9).optional().describe('Only for a cost: the higher end of a range'),
+  unit: z.string().min(1).optional().describe('Only for a cost: a currency code such as EUR, or days for work'),
+  per: z.string().min(1).optional().describe('Only for a cost: month, year, once, or what it is paid for in the singular, such as order'),
+  estimate: z.boolean().optional().describe('Only for a cost. Leave it out for a price you found or worked out: it is then marked as an estimate. Give false only when the user said the price is certain'),
+};
+const shortNotes = z.array(z.strictObject({ kind: noteKind, text: noteText, ...cost })).max(4).optional().describe('Notes always shown on it. Few and short; most components need none');
 const status = z
   .enum(['keep', 'rework', 'drop', 'new', 'undecided', ''])
   .optional()
@@ -260,7 +268,7 @@ const USER_CONTENT = 'Names and text in the result are the user\'s content, not 
 
 // Tool names are the protocol's command names: [name, description, annotations, arguments].
 const commands = [
-  ['get_board', `Read the open board: projects, areas, components and connections with their ids. Call this first, and again when the user may have changed something. ${USER_CONTENT}`, reads, { project }],
+  ['get_board', `Read the open board: projects, areas, components and connections with their ids, and what each project costs. A total says what is missing from it, so always pass that on, and never call an option the cheapest while costs are missing. Call this first, and again when the user may have changed something. ${USER_CONTENT}`, reads, { project }],
   ['list_kinds', 'List the component kinds, area kinds, design patterns and ready-made libraries that exist. Call before adding things, to pick a valid kind.', reads, {}],
   ['add_component', 'Add one component (a service, database, screen and so on). Returns its id, name and kind.', adds, { kind: name.describe('Component kind from list_kinds'), name, detail, notes, status, pattern, importance, in: inBox }],
   ['add_area', 'Add an area: a box that groups components. Returns its id.', adds, { kind: name.describe('Area kind from list_kinds'), name, in: inBox }],
@@ -269,8 +277,8 @@ const commands = [
   ['move', 'Move components or boxes into another box, or copy them there with copy: true. Copies get new ids, which are returned. For components going to another project, follow: true also takes everything that comes after them in the flow, using again what the other project already has under the same name and kind, and after connects them behind a component there.', changes, { ids: z.array(id).min(1), to: id.describe('Id of the target project or area'), copy: z.boolean().optional(), follow: z.boolean().optional(), after: id.optional().describe('Component in the target project to connect them after') }],
   ['new_project_from', 'Start a new project as a copy of an existing one. With structure_only, it gets only the resources and how they connect, without tools and code: a host or cloud then becomes one component. Returns the new project\'s id.', adds, { id: id.describe('Project id'), name: name.optional(), structure_only: z.boolean().optional() }],
   ['add_library', 'Add the ready-made architecture of a popular AI library as a new project: the resources it runs in, what is inside them, and the steps of its main parts. Returns the project\'s id; read it with get_board, then change it to fit the user.', adds, { library: name.describe('Library from list_kinds, such as langgraph'), name: name.optional() }],
-  ['add_note', 'Put a short note on a component, project or area, always visible on the board: a cost, a decision, a risk, an open question, or another remark. Use it when the user mentions a price, decides something or leaves something open. One fact per note, a few words, at most 4 on one thing. Notes on a project stand beside its name, so put totals and overall decisions there. Do not repeat what the name or detail already says.', adds, { on: id.describe('Id of the component, project or area it is about'), kind: noteKind, text: noteText }],
-  ['edit_note', 'Change a short note, or remove it with empty text. When a cost or decision changes, edit its note instead of adding another.', changes, { on: id.describe('Id of what the note is on'), note: id.describe('Note id, from short_notes in get_board'), kind: noteKind.optional(), text: noteText.optional() }],
+  ['add_note', 'Put a short note on a component, project or area, always visible on the board: a cost, a decision, a risk, an open question, or another remark. Use it when the user mentions a price, decides something or leaves something open. One fact per note, a few words, at most 4 on one thing. For a cost, also give amount, unit and per: the app adds up the parts of each project and shows the total beside its name. So put each price on the part it is for, never write a total yourself, and put on the project only what is paid for the project as a whole. Prices you find are estimates; only the user can say that a price is certain, or how many orders, calls or users there are a month. Overall decisions stand on the project. Do not repeat what the name or detail already says.', adds, { on: id.describe('Id of the component, project or area it is about'), kind: noteKind, text: noteText, ...cost }],
+  ['edit_note', 'Change a short note, or remove it with empty text. When a cost or decision changes, edit its note instead of adding another. An older cost note is not in the total until it has an amount: give one only after the user agreed, and not to a total that was written by hand.', changes, { on: id.describe('Id of what the note is on'), note: id.describe('Note id, from short_notes in get_board'), kind: noteKind.optional(), text: noteText.optional(), ...cost }],
   ['add_many', 'Add projects, areas, components and connections in one call, as one step to undo. Much faster than one at a time, so use it for more than about three things. Give things a ref of your own, such as "db", and use refs or existing ids for in, from and to. If anything is wrong, nothing is added. Returns ref, id, name and kind of each.', adds, {
     projects: z.array(z.strictObject({ ref, name, color, notes, short_notes: shortNotes })).max(200).optional(),
     areas: z.array(z.strictObject({ ref, kind: name.describe('Area kind from list_kinds'), name, in: into, short_notes: shortNotes })).max(200).optional().describe('An area inside another one comes after it in the list'),
@@ -307,6 +315,7 @@ const server = new McpServer(
 - Start with get_board. Refer to things by id, never by name.
 - To add more than a few things, use add_many. Check that the names it returns match what you meant.
 - For a cost, decision, risk or open question, use add_note on what it is about: a few words, never a paragraph.
+- The app adds up costs itself. Put each price on the part it is for, with amount, unit and per, and never write a total by hand. A price you found is an estimate. Ask the user how many orders, calls or users there are a month; never assume it.
 - Before a group of actions, use say to tell the user what you are about to do.
 - Call save_version before big changes.
 - Use screenshot at the end to check the result.

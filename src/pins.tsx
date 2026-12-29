@@ -1,6 +1,8 @@
 // Short notes on the board: a cost, a decision, a risk, a question. One line each, always in sight.
 import { PINW, pinTop } from './fit'
-import { pinKinds, type Data, type PinKind } from './store'
+import { shownText } from './costs'
+import { HeadTotal, headOf } from './costview'
+import { pinKinds, useBoard, type Data, type PinKind } from './store'
 import './notes.css'
 
 const art: Record<PinKind, string> = {
@@ -13,12 +15,14 @@ const name = (k: PinKind) => pinKinds.find((x) => x.id === k)!.name
 /** Under a component. */
 export const Pins = ({ data }: { data: Data }) => !!data.pins?.length && (
   <ul className="pins" style={{ top: `calc(100% + ${pinTop(data)}px)`, width: PINW, marginLeft: -PINW / 2 }}>
-    {data.pins.map((p) => <li key={p.id} className={`pin n-${p.kind}`} title={`${name(p.kind)}: ${p.text}`}><PinIcon kind={p.kind} /><span>{p.text}</span></li>)}
+    {data.pins.map((p) => <li key={p.id} className={`pin n-${p.kind}`} title={`${name(p.kind)}: ${shownText(p)}`}><PinIcon kind={p.kind} /><span>{shownText(p)}</span></li>)}
   </ul>
 )
 /** Beside the name of a project or an area. */
-export const HeadPins = ({ data, width }: { data: Data; width?: number }) => !!data.pins?.length && (
-  <ul className="pins beside" style={{ '--w': `${width ?? 800}px` } as React.CSSProperties}>
-    {data.pins.map((p) => <li key={p.id} className={`pin n-${p.kind}`} title={`${name(p.kind)}: ${p.text}`}><PinIcon kind={p.kind} /><span>{p.text}</span></li>)}
+export const HeadPins = ({ data, width, project, up = 1 }: { data: Data; width?: number; /** Its id, for the total */ project?: string; up?: number }) => {
+  const total = useBoard((s) => (project ? headOf(project, s) : ''))
+  return (!!data.pins?.length || !!total) && <ul className="pins beside" style={{ '--w': `${width ?? 800}px` } as React.CSSProperties}>
+    {total && <HeadTotal id={project!} text={total} label={data.label} width={width ?? 800} up={up} />}
+    {data.pins?.map((p) => <li key={p.id} className={`pin n-${p.kind}`} title={`${name(p.kind)}: ${shownText(p)}`}><PinIcon kind={p.kind} /><span>{shownText(p)}</span></li>)}
   </ul>
-)
+}
