@@ -273,8 +273,8 @@ type State = Board & {
   say(text: string, undo?: boolean): void
   hush(): void
   select(ids: string[], edge?: string): void
-  add(kind: string, at: XYPosition, isArea: boolean): string
-  addInto(boxId: string | undefined, kind: string, isArea: boolean): string
+  add(kind: string, at: XYPosition, isArea: boolean, data?: Partial<Data>): string
+  addInto(boxId: string | undefined, kind: string, isArea: boolean, data?: Partial<Data>): string
   addProject(name?: string, color?: string): string
   /** Adds the ready-made architecture of a library as a new project */
   addLibrary(id: string, name?: string): string
@@ -285,7 +285,7 @@ type State = Board & {
   setPins(id: string, pins: Pin[], typing?: string): void
   /** Puts what is in a project, or in all of them, neatly next to each other in Boxes */
   tidy(id?: string): void
-  connect(source: string, target: string): string | undefined
+  connect(source: string, target: string, data?: BEdge['data']): string | undefined
   patchEdge(id: string, data: Partial<NonNullable<BEdge['data']>>): void
   flip(id: string): void
   selectEdge(id: string): void
@@ -376,27 +376,27 @@ export const useBoard = create<State>((set, get) => {
     say: (text, undo) => set({ toast: { text, undo, n: Date.now() } }),
     hush: () => set({ toast: undefined }),
     select: (ids, edge) => { const want = new Set(ids); set((s) => ({ nodes: only(s.nodes, want), edges: s.edges.map((e) => ({ ...e, selected: e.id === edge })) })) },
-    add: (kind, at, isArea) => {
+    add: (kind, at, isArea, data) => {
       remember()
       const { nodes, edges } = now()
       const name = isArea ? areas.find((a) => a.id === kind)!.name : kindOf(kind).name
-      const n = make(isArea ? 'area' : 'part', { kind, label: name }, at)
+      const n = make(isArea ? 'area' : 'part', { kind, label: name, ...data }, at)
       const s = size(n), p = { x: at.x - s.w / 2, y: at.y - (isArea ? 20 : s.h / 2) }
       const box = spotBox(nodes, at)
       const next = settle([...nodes, { ...n, position: p }], new Map([[n.id, p]]), box)
       set({ nodes: only(next, new Set([n.id])), edges: edges.map((e) => ({ ...e, selected: false })) })
       return n.id
     },
-    addInto: (boxId, kind, isArea) => {
+    addInto: (boxId, kind, isArea, data) => {
       const { nodes } = now(), box = nodes.find((n) => n.id === boxId)
       const w = isArea ? 400 : W, h = isArea ? 240 : H
       if (!box) {
         const right = Math.max(0, ...nodes.filter((n) => !n.parentId).map((n) => n.position.x + size(n).w + 60))
-        return get().add(kind, { x: right + w / 2, y: isArea ? 20 : h / 2 }, isArea)
+        return get().add(kind, { x: right + w / 2, y: isArea ? 20 : h / 2 }, isArea, data)
       }
       const spot = freeSpot(nodes, box, w, h), o = abs(nodes, box)
       remember()
-      const n = make(isArea ? 'area' : 'part', { kind, label: isArea ? areas.find((a) => a.id === kind)!.name : kindOf(kind).name }, { x: 0, y: 0 })
+      const n = make(isArea ? 'area' : 'part', { kind, label: isArea ? areas.find((a) => a.id === kind)!.name : kindOf(kind).name, ...data }, { x: 0, y: 0 })
       set({ nodes: only(settle([...nodes, n], new Map([[n.id, { x: spot.x + o.x, y: spot.y + o.y }]]), box), new Set([n.id])) })
       return n.id
     },
@@ -492,12 +492,12 @@ export const useBoard = create<State>((set, get) => {
     patch: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)) })) },
     setPins: (id, pins, typing) => { if (typing) rememberTyping(`pin ${id} ${typing}`); else remember(); set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, pins: pins.length ? pins : undefined } } : n)) })) },
     tidy: (id) => { remember(); set((s) => ({ nodes: tidy(s.nodes, id) })); get().say(id ? `${get().nodes.find((n) => n.id === id)!.data.label} is tidied up` : 'The boxes are tidied up', true) },
-    connect: (source, target) => {
+    connect: (source, target, data = {}) => {
       if (source === target || get().edges.some((e) => e.source === source && e.target === target)) return undefined
       remember()
       const id = uid()
       // A real connection says better where the target belongs than what it once came after.
-      set((s) => ({ nodes: only(s.nodes, new Set()).map((n) => (n.id === target && n.data.after ? { ...n, data: { ...n.data, after: undefined } } : n)), edges: [...s.edges.map((e) => ({ ...e, selected: false })), { id, type: 'link', source, target, zIndex: 5, data: {}, selected: true }] }))
+      set((s) => ({ nodes: only(s.nodes, new Set()).map((n) => (n.id === target && n.data.after ? { ...n, data: { ...n.data, after: undefined } } : n)), edges: [...s.edges.map((e) => ({ ...e, selected: false })), { id, type: 'link', source, target, zIndex: 5, data, selected: true }] }))
       return id
     },
     patchEdge: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => ({ edges: s.edges.map((e) => (e.id === id ? { ...e, data: { ...e.data, ...data } } : e)) })) },

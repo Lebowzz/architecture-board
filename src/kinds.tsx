@@ -129,7 +129,7 @@ export const kinds: Kind[] = [
   },
   {
     id: 'api', name: 'API', cat: 'connect', hint: 'An address other code calls', pad: [10, 28, 10, 28],
-    draw: <><rect x="12" y="8" width="144" height="76" rx="4" fill="var(--f)" /><path d="M24 2C10 2 14 18 14 30S10 46 3 46c7 0 11 4 11 16S10 90 24 90M144 2c14 0 10 16 10 28s4 16 11 16c-7 0-11 4-11 16s4 28-10 28" {...line} strokeWidth={4} /></>,
+    draw: <><rect x="12" y="8" width="144" height="76" rx="4" fill="var(--f)" /><path d="M24 2C10 2 14 18 14 30S10 46 3 46c7 0 11 4 11 16S10 90 24 90M144 2c14 0 10 16 10 28s4 16 11 16c-7 0-11 4-11 16s4 28-10 28" {...line} stroke="light-dark(var(--l), var(--t))" strokeWidth={4} /></>,
   },
   {
     id: 'gateway', name: 'Gateway', cat: 'connect', hint: 'The door traffic goes through', pad: [30, 32, 4, 32],
@@ -141,7 +141,7 @@ export const kinds: Kind[] = [
   },
   {
     id: 'outsideapi', name: 'Outside API', cat: 'connect', hint: 'An API that someone else runs', pad: [10, 22, 10, 58], align: 'left',
-    draw: <><rect x="10" y="10" width="146" height="72" rx="4" fill="var(--f)" /><path d="M20 2C8 2 11 18 11 30S8 46 3 46c5 0 8 4 8 16S8 90 20 90M148 2c12 0 9 16 9 28s3 16 8 16c-5 0-8 4-8 16s3 28-9 28" {...line} strokeWidth={4} /><circle cx="36" cy="46" r="17" {...white} /><path d="M19 46h34M36 29c-11 10-11 24 0 34M36 29c11 10 11 24 0 34" {...line} strokeWidth={1.8} /></>,
+    draw: <><rect x="10" y="10" width="146" height="72" rx="4" fill="var(--f)" /><path d="M20 2C8 2 11 18 11 30S8 46 3 46c5 0 8 4 8 16S8 90 20 90M148 2c12 0 9 16 9 28s3 16 8 16c-5 0-8 4-8 16s3 28-9 28" {...line} stroke="light-dark(var(--l), var(--t))" strokeWidth={4} /><circle cx="36" cy="46" r="17" {...white} /><path d="M19 46h34M36 29c-11 10-11 24 0 34M36 29c11 10 11 24 0 34" {...line} strokeWidth={1.8} /></>,
   },
   {
     id: 'identity', name: 'Sign-in', cat: 'security', hint: 'Who someone is', pad: [22, 10, 6, 54], align: 'left',

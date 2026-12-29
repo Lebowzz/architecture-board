@@ -5,6 +5,7 @@ import { following } from './carry'
 import { graph, levelOf, opened, within } from './flow'
 import { joins } from './gap'
 import { stage } from './control'
+import { showKeys } from './keys'
 import { bringBack, cameFrom, usePutBack } from './putbackdialog'
 import { inOrder, projectOf, statuses, levels, useBoard, type BNode } from './store'
 
@@ -82,14 +83,16 @@ export function Picking() {
 }
 
 type Do = { hide(ids: string[]): void; apart(n: BNode): void; oops(e: unknown): void; zoomTo(n: BNode): void; fit(): void; ownBoard(n: BNode): void; paste?: () => void }
-const icons = { hide: 'M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5M4 17L16 3', link: 'M7 13l6-6M8 5l2-2a4 4 0 0 1 7 6l-3 2M12 15l-2 2a4 4 0 0 1-7-6l3-2', swap: 'M3 7h12l-3-3M17 13H5l3 3', open: 'M4 5h12M4 10h12M4 15h7', copy: 'M7 7h10v10H7zM13 7V3H3v10h4', cut: 'M5 4l10 10M15 4L5 14M3.500 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12.500 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0', twice: 'M3 3h9v9H3zM8 17h9V8', gone: 'M4 6h12M8 6V3h4v3M6 6l1 11h6l1-11', join: 'M2 10h5M13 10h5M9 7l3 3-3 3', turn: 'M4 8h11l-3-3M16 12H5l3 3', line: 'M3 10h3M8.500 10h3M14 10h3', fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4', undo: 'M7 5L3 9l4 4M3 9h9a4 4 0 0 1 0 8h-2', redo: 'M13 5l4 4-4 4M17 9H8a4 4 0 0 0 0 8h2', first: 'M10 16V4M5 9l5-5 5 5', last: 'M10 4v12M5 11l5 5 5-5', board: 'M2 4h16v12H2zM10 4v12', paste: 'M5 4h10v14H5zM8 2h4v4H8z', all: 'M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z' }
+const icons = { note: 'M4 3h12v9l-4 5H4zM16 12h-4v5M7 7h6M7 10h4', hide: 'M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5M4 17L16 3', link: 'M7 13l6-6M8 5l2-2a4 4 0 0 1 7 6l-3 2M12 15l-2 2a4 4 0 0 1-7-6l3-2', swap: 'M3 7h12l-3-3M17 13H5l3 3', open: 'M4 5h12M4 10h12M4 15h7', copy: 'M7 7h10v10H7zM13 7V3H3v10h4', cut: 'M5 4l10 10M15 4L5 14M3.500 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12.500 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0', twice: 'M3 3h9v9H3zM8 17h9V8', gone: 'M4 6h12M8 6V3h4v3M6 6l1 11h6l1-11', join: 'M2 10h5M13 10h5M9 7l3 3-3 3', turn: 'M4 8h11l-3-3M16 12H5l3 3', line: 'M3 10h3M8.500 10h3M14 10h3', fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4', undo: 'M7 5L3 9l4 4M3 9h9a4 4 0 0 1 0 8h-2', redo: 'M13 5l4 4-4 4M17 9H8a4 4 0 0 0 0 8h2', first: 'M10 16V4M5 9l5-5 5 5', last: 'M10 4v12M5 11l5 5 5-5', board: 'M2 4h16v12H2zM10 4v12', paste: 'M5 4h10v14H5zM8 2h4v4H8z', left: 'M16 10H4M9 5l-5 5 5 5', right: 'M4 10h12M11 5l5 5-5 5', more: 'M4.500 10h.01M10 10h.01M15.500 10h.01', close: 'M5 5l10 10M15 5L5 15', move: 'M3 10h13M11 5l5 5-5 5', spot: 'M10 3v2M10 15v2M3 10h2M15 10h2M6.500 10a3.500 3.500 0 1 0 7 0 3.500 3.500 0 1 0-7 0', rows: 'M3 4h14v5H3zM3 11h14v5H3z', columns: 'M3 4h6v12H3zM11 4h6v12h-6z', add: 'M10 4v12M4 10h12', keys: 'M2 5h16v10H2zM5 8h.01M8 8h.01M11 8h.01M14 8h.01M6 12h8', all: 'M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z' }
+export const Icon = ({ id }: { id: keyof typeof icons }) => <svg className={`ico i-${id}`} viewBox="0 0 20 20" aria-hidden="true"><path d={icons[id]} /></svg>
 
 export function Menu(go: Do) {
-  const at = useMenu((s) => s.at), box = useRef<HTMLDivElement>(null), [place, setPlace] = useState<{ x: number; y: number }>()
+  const at = useMenu((s) => s.at), box = useRef<HTMLDivElement>(null), [place, setPlace] = useState<{ x: number; y: number }>(), was = useRef<Element>(null)
   useLayoutEffect(() => {
     if (!at) { setPlace(undefined); return }
     const { offsetWidth: w, offsetHeight: h } = box.current!
     setPlace({ x: Math.max(6, Math.min(at.x, innerWidth - w - 6)), y: Math.max(6, Math.min(at.y, innerHeight - h - 6)) })
+    if (!box.current!.contains(document.activeElement)) was.current = document.activeElement
     box.current!.focus({ preventScroll: true })
   }, [at])
   useEffect(() => {
@@ -116,6 +119,7 @@ export function Menu(go: Do) {
     if (!B.only && seenRow.length < row.length) rows.push(item('all', 'Show the hidden projects', () => go.hide([])))
     if (row.length > 1) rows.push(item('board', 'Open in its own window', () => go.apart(raw)), B.only ? item('all', 'Show the whole board', () => { B.setOnly(); go.fit() }) : item('open', 'Show only this project here', () => { B.setOnly(raw.id); go.fit() }))
     if (edit) {
+      rows.push(item('note', 'Add a note', () => writeNote(raw.id)))
       if (B.view === 'flow' && row.length > 1 && !B.only) rows.push(item('first', B.across ? 'Move left' : 'Move up', () => B.reorder(raw.id, seenRow[i - 1]), { off: !i }), item('last', B.across ? 'Move right' : 'Move down', () => B.reorder(raw.id, seenRow[i + 2]), { off: i === seenRow.length - 1 }))
       line(); rows.push(item('open', 'New project from its structure', () => { B.begin(raw.id, true); go.fit() }), item('twice', 'New project from all of it', () => { B.begin(raw.id, false); go.fit() }), back(raw.id))
       if (row.length > 1) rows.push(item('board', 'Copy to a board of its own', () => go.ownBoard(raw)))
@@ -127,7 +131,7 @@ export function Menu(go: Do) {
     if (one && part && n.data.stages?.length && B.view === 'flow') { rows.push(item('open', 'Open its steps', () => { B.select([n.id]); B.setOpen(n.id) })); line() }
     if (edit && one && !plain) {
       rows.push(item('link', 'Connect to…', () => useMenu.setState({ pick: { from: n.id, how: 'link' } })))
-      if (part) rows.push(item('swap', 'Take the place of…', () => useMenu.setState({ pick: { from: n.id, how: 'replace' } })))
+      if (part) rows.push(item('note', 'Add a note', () => writeNote(n.id)), item('swap', 'Take the place of…', () => useMenu.setState({ pick: { from: n.id, how: 'replace' } })))
       line()
     }
     rows.push(item('copy', 'Copy', () => copy('copy'), { key: 'Ctrl+C' }))
@@ -157,15 +161,18 @@ export function Menu(go: Do) {
     rows.push(item('all', 'Select all', () => B.select(seen.nodes.filter((m) => m.type === 'part').map((m) => m.id)), { key: 'Ctrl+A', off: !!opened(B) }), item('fit', 'Show everything', go.fit))
     if (!B.only && within(B) !== B) rows.push(item('all', 'Show the hidden projects', () => go.hide([])))
     if (edit) { line(); rows.push(item('undo', 'Undo', B.undo, { key: 'Ctrl+Z', off: !B.past.length }), item('redo', 'Redo', B.redo, { key: 'Ctrl+Y', off: !B.future.length })) }
+    line(); rows.push(item('keys', 'Keys and mouse', showKeys, { key: '?' }))
   }
   if (!rows.length) return null
   const step = (by: number) => { const all = [...box.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')], i = all.indexOf(document.activeElement as HTMLButtonElement); all[(i < 0 && by < 0 ? all.length - 1 : i + by + all.length) % all.length]?.focus() }
   return (
     <div ref={box} className="rightmenu" role="menu" aria-label={title} tabIndex={-1} style={{ left: place?.x ?? 0, top: place?.y ?? 0, opacity: place ? undefined : 0, '--c': raw?.type === 'project' ? raw.data.color : projectOf(B.nodes, at.node ?? e?.source)?.data.color } as React.CSSProperties}
       onContextMenu={(x) => x.preventDefault()}
-      onKeyDown={(x) => { x.stopPropagation(); if (x.key === 'Escape' || x.key === 'Tab') { x.preventDefault(); close() } else if (['ArrowDown', 'ArrowRight'].includes(x.key)) { x.preventDefault(); step(1) } else if (['ArrowUp', 'ArrowLeft'].includes(x.key)) { x.preventDefault(); step(-1) } }}>
+      onKeyDown={(x) => { x.stopPropagation(); if (x.key === 'Escape' || x.key === 'Tab') { x.preventDefault(); close(); (was.current as HTMLElement | null)?.focus?.({ preventScroll: true }) } else if (['ArrowDown', 'ArrowRight'].includes(x.key)) { x.preventDefault(); step(1) } else if (['ArrowUp', 'ArrowLeft'].includes(x.key)) { x.preventDefault(); step(-1) } }}>
       <b className="menutitle">{title}</b>{rows}
     </div>
   )
 }
+/** Selects something, and puts the cursor where a note about it is typed. */
+const writeNote = (id: string) => { useBoard.getState().select([id]); setTimeout(() => document.getElementById('new-note')?.focus(), 80) }
 const stageNode = (id: string) => stage.flow?.getNode(id) as BNode | undefined

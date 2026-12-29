@@ -111,10 +111,9 @@ async function add(a: any, isArea: boolean) {
     await toPoint({ x: r.x + w / 2, y: r.y + (isArea ? 18 : h / 2) })
   }
   useCursor.setState({ carry: undefined }); S().setDropOn(undefined)
-  const id = S().addInto(into?.id, kind, isArea)
+  const id = S().addInto(into?.id, kind, isArea, d)
   await press()
   if (!into || inFlow()) await show([rect(id)])
-  S().patch(id, d)
   return named(id)
 }
 
@@ -242,8 +241,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     if (f.id === t.id) throw new Refuse('A component cannot connect to itself.')
     if (useBoard.getState().edges.some((e) => e.source === f.id && e.target === t.id)) throw new Refuse('These two are already connected in that direction.')
     await show([rect(f.id), rect(t.id)]); await toNode(f.id); await press(); await toNode(t.id); await press()
-    const id = useBoard.getState().connect(f.id, t.id)!
-    if (label || a.dashed) useBoard.getState().patchEdge(id, { label, dashed: !!a.dashed })
+    const id = useBoard.getState().connect(f.id, t.id, { label, dashed: !!a.dashed })!
     return { id, from: named(f.id), to: named(t.id) }
   },
   update_connection: async (a) => {

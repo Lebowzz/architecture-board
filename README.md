@@ -148,7 +148,13 @@ Some components have steps inside. In Flow, click one that says how many steps i
 
 Right-click a component, a connection, a project or the empty board to see what you can do with it.
 
-![The menu of the Stock component, with Connect to, Take the place of, Copy, Cut, Duplicate, a decision, an importance, and Remove.](docs/images/menu.png)
+![The menu of the Stock component, with Connect to, Add a note, Take the place of, Copy, Cut, Duplicate, a decision, an importance, and Remove.](docs/images/menu.png)
+
+### Notes at a glance
+
+Put a cost, a decision, a risk or a question right on what it is about, in a few words. **Notes** at the top lists all of them. Ask Claude to note something, and it writes it there for you.
+
+![The Notes panel lists the costs, decisions and questions of the board. The same notes stand beside the project's name and under the components.](docs/images/notes.png)
 
 ### Everything you can do
 
@@ -165,7 +171,7 @@ Right-click a component, a connection, a project or the empty board to see what 
 | Make main software stand out | Click the component and choose Main, Normal or Supporting. In Flow, main ones are bigger, and supporting ones move below |
 | Note a cost, a decision, a risk or a question | Click a component or a project, choose the kind under **Notes**, and type a few words. It stays in sight on the board: under a component in Flow, beside a project's name, and as small signs in Boxes. Notes are one short line, at most four on one thing |
 | See all notes together | Choose **Notes** at the top. Pick a kind, such as Costs, and click a note to go to what it is about |
-| Mark a design pattern, such as Adapter | Click the component and choose it under Design pattern |
+| Mark a design pattern, such as Adapter | Click the component and choose it under **Pattern** |
 | Start from a popular library | Choose **Start from a library** on the left. LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK and Microsoft Agent Framework are ready, with what runs in which resource and what is inside |
 
 **Look**
@@ -176,18 +182,18 @@ Right-click a component, a connection, a project or the empty board to see what 
 | See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright, and moving dots show which way things go. Click a project's name to see that for all of it |
 | See the steps inside a workflow | In Flow, click a component that says how many steps it has. In Services, click a row. Click a step for details, and Esc to go back. Claude can add the steps |
 | See where a component runs | Click it to see what it **runs in**, or click a resource to see what is **inside it** |
-| See where a pattern is used | Click it in the Patterns bar at the top |
+| See where a pattern is used | Choose **Patterns** at the top, then the pattern |
 | See only the structure | In Flow, choose **Structure only**. Tools, code and details are left out. What runs inside a host or cloud is shown as that one resource |
-| See projects next to each other | In Flow, choose **Side by side** at the top, or **Stacked** for one below the other |
+| See projects next to each other | In Flow, use the two buttons beside **Structure only**: one below the other, or side by side |
 | Change the order of the projects | In Flow, drag a project by its name, or click the name and use the buttons on the right. Boxes keeps its own places |
 
 **Take parts from one project to another**
 
 | To do this | Do that |
 |---|---|
-| Copy a component to another project | Drag it onto that project. Drop it on a component there to connect it after that one. Hold Alt, or choose Move at the top, to take the original out instead |
-| Take everything that follows it too | In Flow, choose **With what follows** at the top, then drag. What the other project already has, under the same name and type, is used again. When you move, anything others still use is copied, so nothing breaks |
-| Start a new architecture from an old one | Click the project's name, then choose **Structure only** or **Everything** under Start a new project from this one |
+| Copy a component to another project | Drag it onto that project. Drop it on a component there to connect it after that one. Hold Alt to take the original out instead, or choose **Move** under **Drag to copy** at the top |
+| Take everything that follows it too | In Flow, choose **With what follows** under **Drag to copy** at the top, then drag. What the other project already has, under the same name and type, is used again. When you move, anything others still use is copied, so nothing breaks |
+| Start a new architecture from an old one | Click the project's name, then choose **From its structure** or **From all of it** under Start a new project from this one |
 
 **Select and undo**
 
@@ -203,6 +209,7 @@ Right-click a component, a connection, a project or the empty board to see what 
 | Drag from one window to another | Drag a component past the edge of the window and drop it in the other one. On a component there, it comes after that one. This also works between windows with different boards |
 | Hide projects | Right-click a project and choose **Hide this project**. It stays on the board. Click its name at the top to show it again |
 | Undo, redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
+| See all keys and mouse actions | Press **?** |
 | Tidy up | In Boxes, choose **Tidy up**. Everything goes neatly next to each other, wider than tall |
 | Move a little | Arrow keys in Boxes, with Shift for bigger steps |
 
