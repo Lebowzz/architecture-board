@@ -1,6 +1,4 @@
 // How words fit in a small space. Worked out from the number of letters, so it is the same in a window that is not drawn.
-import { shownText, type Costed } from './costs'
-
 /** Words, and the parts a long name like get_query_guide may break into. `gap` says a space comes before it. */
 const pieces = (text: string) => text.trim().split(/\s+/).flatMap((word) => word.split(/(?<=[_/.-])/).map((t, i) => ({ n: t.length, gap: i ? 0 : 1 })))
 /** How many lines a text takes at this size. Infinity when one word alone is too wide. */
@@ -29,10 +27,11 @@ export function fitWords(name: string, detail: string | undefined, w: number, h:
   return { near, small: 11, rows: detail ? Math.max(0, Math.floor((h - tall(near) - 3) / (11 * SMALL))) : 0, far }
 }
 
-/** Short notes under a component: how wide they are, where they start, and how tall each one is. */
+/** Decisions and short notes under a component: how wide they are, where they start, and how tall each one is. */
 export const PINW = 196
-type Pinned = { pins?: (Costed & { text: string })[]; pattern?: string; from?: string }
+type Pinned = { lines?: { kind: string; text: string; why?: string }[]; pattern?: string; from?: string }
 export const pinRows = (text: string) => Math.min(4, lines(text, PINW - 36, 13, 0.53))
 export const pinTop = (d: Pinned) => 24 + (d.pattern ? 14 : 0) + (d.from ? 20 : 0)
-const pinTall = (text: string) => pinRows(text) * 16 + 8
-export const pinsTall = (d: Pinned) => (d.pins?.length ? pinTop(d) + d.pins.reduce((t, p) => t + pinTall(shownText(p)) + 4, 0) : 0)
+const whyRows = (text: string) => Math.min(4, lines(text, PINW - 36, 12, 0.53))
+const pinTall = (l: { kind: string; text: string; why?: string }) => (l.kind === 'more' ? 20 : pinRows(l.text) * 16 + (l.why ? whyRows(l.why) * 15 + 1 : 0) + 8)
+export const pinsTall = (d: Pinned) => (d.lines?.length ? pinTop(d) + d.lines.reduce((t, l) => t + pinTall(l) + 4, 0) : 0)

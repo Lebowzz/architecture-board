@@ -66,12 +66,12 @@ try {
   await call('say', { text: 'I added a cache, so the order service answers faster.' })
   await board.screenshot({ path: path.join(out, 'claude.png') }); console.log('claude')
 
-  // A few short notes, and the list of them.
+  // Decisions and short notes, and the list of them.
   const part = (name) => now.components.find((c) => c.name === name).id
   await call('add_note', { on: part('Shop database'), kind: 'cost', text: '€55 a month' })
-  await call('add_note', { on: part('Stock'), kind: 'question', text: 'Count per shop, or in all?' })
+  await call('decide', { on: part('Stock'), question: 'Count per shop, or in all?', choices: [{ text: 'Per shop', yes: 'Each shop sees its own shelves' }, { text: 'In all' }], suggest: 'Per shop' })
   await call('add_note', { on: next.id, kind: 'cost', text: 'About €210 a month' })
-  await call('add_note', { on: next.id, kind: 'decision', text: 'Keep the orders database' })
+  await call('decide', { on: next.id, question: 'Where do the orders go?', choices: [{ text: 'Keep the orders database', yes: 'It works, and it is paid for' }, { text: 'A new one', no: 'A month of moving' }], pick: 'Keep the orders database' })
   await board.reload(); await board.locator('.part').first().waitFor(); await board.waitForTimeout(1500); await board.locator('[data-do="notes"]').click()
   await shoot(board, 'notes')
 

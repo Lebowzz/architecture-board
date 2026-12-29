@@ -45,18 +45,19 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 
 | cmd | args | result |
 |---|---|---|
-| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color,short_notes,total?}], uses_a_month?, areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,short_notes:[{id,kind,text,…cost}],status,pattern,importance,steps,in,project,from}], connections:[{id,from,to,label,dashed}] }` |
+| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color,short_notes,total?}], areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,short_notes:[{id,kind,text,…cost}],status,status_why,pattern,importance,steps,in,project,from}], connections:[{id,from,to,label,dashed}], decisions:[{id,on,about,why_status?,question,open,date,choices:[{id,text,yes,no,project,chosen?,suggested?}]}], uses }`. `about` is a name; `on` is left out when it is gone. The text of a cost is the one on the board, so it says the amount that counts |
 | `list_kinds` | | `{ components:[{kind,name,category,hint}], areas:[{kind,name,hint}], patterns:[{pattern,name,hint}] }` |
 | `add_component` | `kind, name, detail?, notes?, status?, pattern?, importance?, in?` (box id) | `{ id, name, kind }` |
 | `add_area` | `kind, name, in?` | `{ id }` |
 | `add_project` | `name, color?` (`#rrggbb`) | `{ id }` |
-| `update` | `id, name?, detail?, notes?, status?, pattern?, importance?, kind?, color?` | `{ id }` |
+| `update` | `id, name?, detail?, notes?, status?, why?, pattern?, importance?, kind?, color?` (`why`: up to 60 characters, why it has this status) | `{ id }` |
 | `move` | `ids[], to` (box id), `copy?, follow?, after?` (component id) | `{ ids[] }` (new ids when copied) |
 | `move_project` | `id`, `before?` (projects; without it, last) | `{ order }` |
 | `add_library` | `library` (from `list_kinds`), `name?` | `{ id }` (project) |
 | `new_project_from` | `id` (project), `name?, structure_only?` | `{ id }` |
 | `add_many` | `projects?, areas?, components?, connections?`: lists with the arguments of the single commands, `ref` for a name of your own, `short_notes?:[{kind,text,…cost}]`; `in`, `from` and `to` take a ref or an id | `{ made:[{ref,id,name,kind}], connections:[{id,from,to}] }`. All or nothing, one step to undo |
-| `add_note` | `on` (id), `kind` (`cost`, `decision`, `risk`, `question`, `note`), `text` (up to 60 characters; at most 4 on one thing). For a cost also `amount?, to?, unit?, per?, estimate?, uses_a_month?` | `{ note, on, all, project_total? }` |
+| `decide` | `id?` (to change one), `on?` (id; empty for the whole board), `question?` (up to 60 characters), `choices?:[{id?,text,yes?,no?,project?,remove?}]` (text up to 40, reasons up to 60, at most 5; matched by id or text, others stay), `suggest?`, `pick?` (text or id of a choice, empty clears it; `pick` only after the user said so), `remove?` | the decision, as in `get_board` |
+| `add_note` | `on` (id), `kind` (`cost`, `risk`, `note`; `question` and `decision` from older versions become decisions), `text` (up to 60 characters; at most 4 on one thing). For a cost also `amount?, to?, unit?, per?, estimate?, uses_a_month?` | `{ note, on, all, project_total? }` |
 | `edit_note` | `on`, `note` (id), `kind?`, `text?` (empty removes it), and the same for a cost | `{ on, all, project_total? }` |
 | `tidy` | `project?` | `{}` (arranges the boxes view) |
 | `connect` | `from, to, label?, dashed?` | `{ id, from, to }` (each end with id, name and kind) |

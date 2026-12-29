@@ -13,7 +13,7 @@ import { putBack, type PutBack } from './putback'
 import { askedProject } from './panes'
 import { tidy } from './tidy'
 import { readFields, type Costed } from './costs'
-import { follow, fromNotes, isEmpty, pickOf, readDecisions, readUses, today, withWhy, type Decision, type Uses } from './decisions'
+import { follow, fromNotes, isEmpty, pickOf, readDecisions, readUses, today, withWhy, type Decision, type Line, type Uses } from './decisions'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -23,7 +23,7 @@ export const statuses: { id: Status; name: string }[] = [
 /** How much a part matters. Without one, the kind decides. */
 export type Level = 'main' | 'normal' | 'minor'
 export const levels: { id: Level; name: string }[] = [{ id: 'main', name: 'Main' }, { id: 'normal', name: 'Normal' }, { id: 'minor', name: 'Supporting' }]
-/** A short note on something: one line, always in sight. */
+/** A short note on something: one line, always in sight. The kinds decision and question are only in older boards, and are read as decisions. */
 export type PinKind = 'cost' | 'decision' | 'risk' | 'question' | 'note'
 export type Pin = { id: string; kind: PinKind; text: string } & /** Only on a cost */ Costed
 export const pinKinds: { id: PinKind; name: string; many: string }[] = [
@@ -48,6 +48,8 @@ export type Data = {
   from?: string; fromColor?: string
   /** Only in the Flow view, never saved: the area it is in, and whether nothing comes before it */
   place?: string; first?: boolean; big?: number; guide?: Guide; near?: boolean; panel?: Panel
+  /** Only while drawing, never saved: the decisions and notes to show on it */
+  lines?: Line[]
 }
 export type BNode = Node<Data>
 export type BEdge = Edge<{ label?: string; dashed?: boolean; /** Only in the Flow view, never saved */ route?: Route }>
@@ -181,7 +183,7 @@ function clone(board: Board, ids: Set<string>, keepFrom = true): Board & { map: 
 
 function readPins(v: unknown): Pin[] | undefined {
   if (!Array.isArray(v)) return undefined
-  const pins = v.filter((p) => typeof p?.id === 'string' && typeof p.text === 'string' && p.text.trim()).slice(0, PINS).map((p): Pin => ({ id: p.id, kind: pinKinds.find((k) => k.id === p.kind)?.id ?? 'note', text: p.text.slice(0, PIN), ...readFields(p) }))
+  const pins = v.filter((p) => typeof p?.id === 'string' && typeof p.text === 'string' && p.text.trim()).slice(0, PINS).map((p): Pin => ({ id: p.id, kind: pinKinds.find((k) => k.id === p.kind)?.id ?? 'note', text: p.text.slice(0, p.amount === undefined ? PIN : 100), ...readFields(p) }))
   return pins.length ? pins : undefined
 }
 

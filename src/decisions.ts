@@ -1,6 +1,7 @@
 // Decisions: a question, the choices, one pick and a few words why. They are one list on the board, next to the
 // components and connections, so copying or removing a component does not copy or lose them.
-import type { BNode, Status } from './store'
+import { shownText } from './costs'
+import type { BNode, PinKind, Status } from './store'
 
 /** `id` is unique in its decision. `yes` and `no` are why, and why not. `project`: the project on the board that draws it. */
 export type Choice = { id: string; text: string; yes?: string; no?: string; project?: string }
@@ -122,4 +123,40 @@ export function bring(list: Decision[], came: Decision[], is: (id: string) => bo
     const on = d.on && !is(d.on) && c.on ? c.on : d.on
     return bare({ ...d, on, was: on === d.on ? d.was : undefined, choices: d.choices.map((x) => { const p = c.choices.find((y) => y.id === x.id)?.project; return x.project && p && !is(x.project) ? { ...x, project: p } : x }) })
   }), ...came.filter((d) => !had.has(d.id))]
+}
+
+// ---- What the board shows
+/** One thing under a component or beside a project: a note, a question, or an answer with its reason in grey. */
+export type Line = { id: string; kind: PinKind | 'more'; text: string; why?: string }
+/** The most lines under one thing. A reason is a line too. */
+export const LINES = 4
+export function linesOf(n: BNode, mine: Decision[]): Line[] {
+  const all: Line[] = [
+    ...mine.filter(isOpen).map((d) => ({ id: d.id, kind: 'question' as const, text: asks(d) })),
+    // The status itself is already on the component.
+    ...mine.filter(isDecided).map((d) => { const c = pickOf(d)!; return d.status ? { id: d.id, kind: 'decision' as const, text: c.yes! } : { id: d.id, kind: 'decision' as const, text: c.text, why: c.yes } }),
+    ...(n.data.pins ?? []).map(({ id, kind, ...p }) => ({ id, kind, text: shownText(p) })),
+  ]
+  let used = 0, some = 0
+  while (some < all.length && used + (all[some].why ? 2 : 1) <= LINES) used += all[some++].why ? 2 : 1
+  const rest = all.slice(some)
+  return rest.length ? [...all.slice(0, some), { id: 'more', kind: 'more', text: `+${rest.length}`, why: rest.map((l) => l.text).join('\n') }] : all
+}
+let kept: { nodes?: BNode[]; list?: Decision[]; out?: BNode[] } = {}
+const made = new WeakMap<BNode, { list: Decision[]; to: BNode }>()
+/** Gives the components, areas and projects their lines, only to draw them. */
+export function withLines(nodes: BNode[], list: Decision[] = []): BNode[] {
+  if (kept.out && kept.nodes === nodes && kept.list === list) return kept.out
+  const on = new Map<string, Decision[]>()
+  for (const d of list) if (d.on) on.set(d.on, [...(on.get(d.on) ?? []), d])
+  const out = nodes.map((n) => {
+    if (!n.data.pins?.length && !on.has(n.id)) return n
+    const was = made.get(n)
+    if (was?.list === list) return was.to
+    const lines = linesOf(n, on.get(n.id) ?? []), to = lines.length ? { ...n, data: { ...n.data, lines } } : n
+    made.set(n, { list, to })
+    return to
+  })
+  kept = { nodes, list, out }
+  return out
 }

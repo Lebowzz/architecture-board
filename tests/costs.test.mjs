@@ -1,6 +1,6 @@
 // Run with: node tests/costs.test.mjs. Reading and adding up costs, without the app.
 import assert from 'node:assert/strict'
-import { addUp, amountText, costOf, costText, howText, many, partsText, perOf, readAmount, readCost, readFields, readNumber, retyped, shownText, sumText, totalTexts, unitOf, withCost } from '../src/costs.ts'
+import { addUp, amountText, corrected, costOf, costText, howText, many, partsText, perOf, readAmount, readCost, readFields, readNumber, retyped, shownText, sumText, totalTexts, unitOf, withCost } from '../src/costs.ts'
 
 const reads = {
   'about €15 to €30 a month': [15, 30, 'EUR', 'month', true], '€0.30 per order': [0.3, , 'EUR', 'order'], '$1,200 a year': [1200, , 'USD', 'year'], '8 days, once': [8, , 'days', 'once'], '1.200,50 € a month': [1200.5, , 'EUR', 'month'],
@@ -57,6 +57,14 @@ const p = pin('€40 a month'), fixed = { ...p, estimate: true }
 assert.equal(costOf(retyped(fixed, '€40 a month, mail')).estimate, true, 'a correction stays while the amount is the same'); assert.equal(costOf(retyped(p, '€45 a month')).amount, 45); assert.equal(costOf(retyped(p, '€4 a mo')).amount, 4); assert.equal(costOf(retyped(p, 'Cheap')), undefined); assert.equal(costOf(retyped({ id: 'x', kind: 'cost', text: '€4 a month' }, '€45 a month')), undefined, 'an old note still waits for a yes')
 const off = { ...p, out: true }; assert.equal(costOf(off), undefined); assert.deepEqual(readFields(off), { amount: 40, unit: 'EUR', per: 'month', date: '2026-11-12', out: true }); assert.equal(retyped(off, '€45 a month').amount, undefined); assert.equal(retyped(off, '€45 a month').out, true)
 assert.equal(shownText(fixed), '€40 a month (estimate)'); assert.equal(shownText(pin('About €40 a month')), 'About €40 a month'); assert.equal(shownText(p), '€40 a month')
+// What was corrected stands in the text, and the rest of the text stays. What counts is always the first amount one reads.
+for (const [text, c, says] of [
+  ['about €15 to €30 a month', { amount: 45, unit: 'EUR', per: 'month' }, '€45 a month'], ['About €40 a month for hosting', { amount: 45, unit: 'EUR', per: 'month', estimate: true }, 'About €45 a month for hosting'],
+  ['Hosting €40 a month', { amount: 45, unit: 'EUR', per: 'year' }, 'Hosting €45 a year'], ['€40 a month', { amount: 40, unit: 'EUR', per: 'month', estimate: true }, '€40 a month (estimate)'], ['About €40 a month', { amount: 40, unit: 'EUR', per: 'month' }, '€40 a month'],
+  ['1.200 € a year', { amount: 1200, unit: 'EUR', per: 'year' }, '€1,200 a year'], ['Setup €300', { amount: 300, unit: 'EUR', per: 'once' }, 'Setup €300, once'], ['8 days, once', { amount: 6, to: 8, unit: 'days', per: 'once' }, '6 to 8 days, once'], ['€0.30 per order', { amount: 0.25, unit: 'EUR', per: 'call' }, '€0.25 per call'],
+  ['Price on request', { amount: 90, unit: 'EUR', per: 'month', estimate: true }, 'About €90 a month (Price on request)'], ['€40 and €50', { amount: 90, unit: 'EUR', per: 'month' }, '€90 a month (€40 and €50)'], ['€10 a week', { amount: 43, unit: 'EUR', per: 'month' }, '€43 a month (€10 a week)'],
+]) { const s = shownText({ text, ...c }); assert.equal(s, says); assert.equal(shownText({ text: s, ...c }), s, 'saying it again changes nothing') }
+assert.equal(corrected({ text: '€40 and €50', amount: 90, unit: 'EUR', per: 'month' }), undefined)
 assert.deepEqual(readFields({ kind: 'cost', amount: 5, unit: 'EUR', per: 'month', date: '2026-11-12' }), { amount: 5, unit: 'EUR', per: 'month', date: '2026-11-12' })
 for (const bad of [{ amount: -5 }, { amount: '5' }, { amount: 5, unit: 'xx' }, { amount: 5, to: 4 }, { amount: 5, per: '' }, { amount: NaN }, { amount: 1e12 }, { kind: 'risk' }]) assert.deepEqual(readFields({ kind: 'cost', unit: 'EUR', per: 'month', ...(bad.kind ? { amount: 5 } : {}), ...bad }), {}, JSON.stringify(bad))
 console.log('ok    costs: reading, adding up, and what a total may say')

@@ -1,6 +1,7 @@
 // The Flow view: every project as a row of steps, from what starts things on the left to what comes last on the right.
 // It is worked out from the connections. The places saved on the board are not touched.
 import dagre from '@dagrejs/dagre'
+import { withLines, type Decision } from './decisions'
 import { pinsTall } from './fit'
 import { H, W } from './kinds'
 import { bent, type P } from './lines'
@@ -108,7 +109,7 @@ function lane(every: BNode[], links: BEdge[]): Lane {
   const docks = docksOf(every, links), parts = every.filter((n) => !docks.has(n.id)), all = links.filter((e) => !docks.has(e.source) && !docks.has(e.target))
   const at = new Map<string, P>(), routes = new Map<string, Route>(), guide: Guide = { columns: [] }
   const k = new Map(every.map((n) => [n.id, scale[levelOf(n.data)]])), by = new Map(every.map((n) => [n.id, n.data])), wide = (id: string) => W * k.get(id)!, high = (id: string) => H * k.get(id)!
-  // The room below a part: for its labels, its short notes and the loose notes that hang on it.
+  // The room below a part: for its labels, its decisions, its short notes and the loose notes that hang on it.
   const own = (id: string) => Math.max(UNDER / 2, (pinsTall(by.get(id)!) + 6) * k.get(id)!), hangs = (id: string) => [...docks].filter((d) => d[1] === id).map((d) => d[0]), under = (id: string) => own(id) + hangs(id).reduce((t, d) => t + high(d) + own(d) + 6, 0)
   // Supporting parts, and parts without connections, stand in a strip below, unless the flow passes through them.
   const has = (id: string, end: 'source' | 'target') => all.some((e) => e[end] === id)
@@ -233,7 +234,7 @@ let seen: { nodes?: BNode[]; edges?: BEdge[]; across?: boolean; out?: Board } = 
 function flowBoard(b: Board, across: boolean): Board {
   if (seen.out && seen.across === across && seen.nodes === b.nodes && seen.edges === b.edges) return seen.out
   // Selecting or renaming something must not work the whole order out again.
-  const k = JSON.stringify([across, b.nodes.map((n) => [n.id, n.type, n.parentId, n.type === 'project' && [n.position, n.data.order], n.data.kind, n.data.pattern, n.data.level, n.data.after, n.data.pins, !!n.data.from]), b.edges.map((e) => [e.id, e.source, e.target, e.data?.label, e.data?.dashed])])
+  const k = JSON.stringify([across, b.nodes.map((n) => [n.id, n.type, n.parentId, n.type === 'project' && [n.position, n.data.order], n.data.kind, n.data.pattern, n.data.level, n.data.after, n.data.lines, !!n.data.from]), b.edges.map((e) => [e.id, e.source, e.target, e.data?.label, e.data?.dashed])])
   if (k !== key || !placed) { placed = arrange(b, across); key = k }
   const { at, boxes, routes, side, guides } = placed, into = new Set(b.edges.filter((e) => !routes.get(e.id)?.back).map((e) => e.target)), out = new Set(b.edges.map((e) => e.source))
   const nodes = b.nodes.flatMap((n): BNode[] => {
@@ -249,7 +250,7 @@ function flowBoard(b: Board, across: boolean): Board {
   return result
 }
 
-type Seen = Board & { view: View; open?: string; plain?: boolean; across?: boolean; only?: string; hidden?: string[] }
+type Seen = Board & { view: View; open?: string; plain?: boolean; across?: boolean; only?: string; hidden?: string[]; decisions?: Decision[] }
 
 let part: { nodes?: BNode[]; edges?: BEdge[]; only?: string; hidden?: string[]; out?: Board } = {}
 /** Leaves out the projects that are hidden, or all others in a window that shows only one. */
@@ -301,8 +302,8 @@ function withAreas(s: Board): Board {
 /** The board as it is on screen, in the view the person chose. */
 export function shown(s: Seen = useBoard.getState()): Board {
   s = within(s)
-  if (s.view === 'boxes') return s
-  const base = flowBoard(graph(s), !!s.across), me = opened(s)
+  if (s.view === 'boxes') return { nodes: withLines(s.nodes, s.decisions), edges: s.edges }
+  const g = graph(s), base = flowBoard(s.plain ? g : { nodes: withLines(g.nodes, s.decisions), edges: g.edges }, !!s.across), me = opened(s)
   return me ? openBoard(base, s, me) : base
 }
 

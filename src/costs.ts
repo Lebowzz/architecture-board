@@ -62,10 +62,14 @@ const stops = new Set(['on', 'in', 'for', 'with', 'via', 'at', 'by', 'and', 'inc
 const things = new Set(['order', 'sale', 'call', 'request', 'user', 'customer', 'person', 'seat', 'message', 'email', 'payment', 'delivery', 'hour', 'day', 'visit', 'item', 'page', 'document', 'question'])
 const more = 'There is more than one number. Write each cost as a note of its own.', unsure = 'It is not certain what this comes to.'
 
-export function readCost(text: string): Reading {
+/** Where in the text the amount, how often and the words for a guess stand. */
+type Spans = { clean: string; amount?: [number, number]; per: [number, number][]; guess: [number, number][] }
+export function readCost(text: string, spans?: Spans): Reading {
   const clean = text.replace(/\b(EUR|USD|GBP|CHF)(?=\d)/g, '$1 ').replace(/\bp\.\s?m\.?(?!\p{L})|\bpm\b/gu, ' monthly ').replace(/\bp\.\s?a\.?(?!\p{L})/gu, ' yearly ').replace(/\bone[- ](time|off)\b/gi, ' once ').replace(/\bonce (?=(an?|per|each|every) (month|year)\b)/gi, '').replace(/\bor so\b/gi, ' about ').replace(/\b(working|work|person|man|full)[- ](?=days?\b)/gi, '')
   const found = [...clean.matchAll(/\d(?:[\d.,'’\u00a0\u202f]*\d)?|(?:US|AU?|CA?)?\$|\p{L}[\p{L}\p{N}]*|[^\s\p{L}\p{N},;:!().'"’“”]/gu)], t = found.map((m) => m[0]), low = t.map((x) => x.toLowerCase())
   const isNum = (i: number) => /^\d/.test(t[i] ?? ''), unit = (i: number) => (i >= 0 && i < t.length && !isNum(i) ? unitOf(t[i]) : undefined), used = new Set<number>()
+  const span = (a: number, b: number): [number, number] => [found[a].index, found[b].index + t[b].length]
+  if (spans) spans.clean = clean
   const got: Partial<Cost> = {}, no = (why: string): Reading => ({ got, why })
   /** An amount with its unit before or after it. */
   const at = (i: number) => {
@@ -95,6 +99,7 @@ export function readCost(text: string): Reading {
     if (low[last.b] === 'k' && low[one.b] !== 'k' && t[nums[0] + 1]?.toLowerCase() !== 'k') return no(unsure)
   }
   got.unit = one.u ?? last.u
+  if (spans) spans.amount = span(range && ['between', 'from'].includes(low[one.a - 1]) ? one.a - 1 : one.a, last.b)
   if (Array.isArray(one.n) && !range) either = one.n
   else if (!okAmount(one.n) || (range && !okAmount(last.n))) return no('The number can be read in more than one way.')
   else { got.amount = one.n; if (range) { if ((last.n as number) < one.n) { delete got.amount; return no('The second amount is lower than the first.') } if (last.n !== one.n) got.to = last.n as number } }
@@ -103,19 +108,20 @@ export function readCost(text: string): Reading {
   for (let i = 0; i < t.length; i++) {
     if (used.has(i)) continue
     const w = low[i], next = low[i + 1], free = next !== undefined && !used.has(i + 1)
-    if (guess.has(w)) { got.estimate = true; used.add(i) }
+    if (guess.has(w)) { got.estimate = true; used.add(i); spans?.guess.push(span(i, i)) }
     else if (sums.has(w) || (w === 'in' && next === 'all')) why ??= 'This looks like a total. The parts would then count twice.'
-    else if (['monthly', 'yearly', 'annually', 'once', 'upfront'].includes(w)) { pers.add(same[w]); used.add(i) }
+    else if (['monthly', 'yearly', 'annually', 'once', 'upfront'].includes(w)) { pers.add(same[w]); used.add(i); spans?.per.push(span(i, i)) }
     else if (odd.has(w)) why ??= 'Costs can be each month, each year, once, or for each use.'
     else if (['per', 'each', 'every', 'a', 'an', '/'].includes(w)) {
       const exact = w !== 'a' && w !== 'an', x = free ? next : undefined
-      if (x && Object.hasOwn(same, x)) { pers.add(same[x]); used.add(i).add(i + 1) }
+      if (x && Object.hasOwn(same, x)) { pers.add(same[x]); used.add(i).add(i + 1); spans?.per.push(span(i, i + 1)) }
       else if (x && odd.has(x)) { why ??= 'Costs can be each month, each year, once, or for each use.'; used.add(i + 1) }
       else if (x && /^\p{L}/u.test(x) && !turns.has(x) && !stops.has(x) && !guess.has(x) && (exact || things.has(single(x)))) {
         // “per card payment”: two words, when nothing else follows.
         const y = low[i + 2], two = exact && y !== undefined && i + 3 >= t.length && /^\p{L}/u.test(y) && !stops.has(y) && !turns.has(y) && !guess.has(y) && !Object.hasOwn(same, y) && !sums.has(y)
         const per = perOf(two ? `${x} ${y}` : x); if (per) pers.add(per); else why ??= unsure
         used.add(i).add(i + 1); if (two) used.add(i + 2)
+        spans?.per.push(span(i, two ? i + 2 : i + 1))
       } else if (exact) why ??= unsure
     }
     else if (turns.has(w)) why ??= unsure
@@ -166,9 +172,29 @@ const number = (n: number, money: boolean) => n.toLocaleString('en-US', Number.i
 export const money = (n: number, unit: string) => (unit === 'days' ? `${number(n, false)} ${n === 1 ? 'day' : 'days'}` : signs[unit] ? signs[unit] + number(n, true) : `${unit} ${number(n, true)}`)
 /** “€15 to €30”, or “8 days”. */
 export const amountText = ({ amount, to, unit }: Pick<Cost, 'amount' | 'to' | 'unit'>) => (to === undefined ? money(amount, unit) : `${unit === 'days' ? number(amount, false) : money(amount, unit)} to ${money(to, unit)}`)
-export const costText = (c: Cost) => amountText(c) + (c.per === 'once' ? ', once' : isUse(c.per) ? ` per ${c.per}` : ` a ${c.per}`)
-/** What stands on the board. An estimate says so, also when its text does not. */
-export const shownText = (p: Costed & { text: string }) => (p.estimate && p.amount !== undefined && !readCost(p.text).got.estimate ? `${p.text} (estimate)` : p.text)
+const perText = (per: string) => (per === 'once' ? ', once' : isUse(per) ? ` per ${per}` : ` a ${per}`)
+export const costText = (c: Cost) => amountText(c) + perText(c.per)
+/** The text of a cost note, with what was corrected put in the place of what was typed. Nothing when that cannot be done for certain. */
+export function corrected(p: Costed & { text: string }): string | undefined {
+  const c = costOf({ ...p, kind: 'cost', out: false }), spans: Spans = { clean: '', per: [], guess: [] }, r = readCost(p.text, spans), g = r.got
+  if (!c) return p.text
+  const guessed = !!c.estimate, right = !r.either && g.amount === c.amount && g.to === c.to && g.unit === c.unit && g.per === c.per
+  if (right && !!g.estimate === guessed) return p.text
+  let text = p.text
+  if (!right || (g.estimate && !guessed)) {
+    if (!spans.amount) return undefined
+    const again = g.per !== c.per, cut = [...(guessed ? [] : spans.guess), ...(again ? spans.per : [])].map(([a, b]) => ({ a, b, to: '' }))
+    text = spans.clean
+    for (const x of [...cut, { a: spans.amount[0], b: spans.amount[1], to: amountText(c) + (again ? perText(c.per) : '') }].sort((x, y) => y.a - x.a)) text = text.slice(0, x.a) + x.to + text.slice(x.b)
+    text = text.replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').replace(/ (?=[,.;:)])/g, '').replace(/([,;:]) ?(?=[,;:.])/g, '').replace(/^[\s,;:.]+|[\s,;:]+$/g, '')
+    if (/^\p{Lu}/u.test(p.text)) text = text[0].toUpperCase() + text.slice(1)
+  }
+  if (guessed && !readCost(text).got.estimate) text += ' (estimate)'
+  // Read again: it must say what counts.
+  return right || sameCost(readCost(text).cost, c) ? text : undefined
+}
+/** What stands on the board: always the amount that counts, and an estimate says so. What cannot be put right in the text stands behind the amount. */
+export const shownText = (p: Costed & { text: string }) => { const c = p as Cost, all = (t = costText(c)) => (c.estimate ? `About ${t}` : t); return corrected(p) ?? (p.text.includes(all()) ? p.text : `${all()} (${p.text})`) }
 
 // ---- Adding up
 type Node = { id: string; type?: string; parentId?: string; data: { kind: string; label: string; status?: string; pins?: (Costed & { id: string; kind: string; text: string })[] } }
@@ -203,7 +229,7 @@ export function addUp(nodes: readonly Node[], project: string, uses: Uses = {}, 
     if (gone) { if (costs.length) out.dropped.push({ id: n.id, name }); continue }
     let has = false
     for (const p of costs) {
-      const cost = costOf(p), where = { on: n.id, name, note: p.id, text: p.text }
+      const cost = costOf(p), where = { on: n.id, name, note: p.id, text: shownText(p) }
       if (!cost) { const r = p.out ? undefined : readCost(p.text); out.missed.push({ ...where, ...(p.out ? { why: 'Left out by you.', out: true } : r!.cost ? { why: 'Not confirmed yet.', ready: r!.cost } : { why: r!.why! }) }); continue }
       const key = many(cost.per), times = isUse(cost.per) ? (Object.hasOwn(uses, key) && okAmount(uses[key]) ? uses[key] : undefined) : 1
       if (times === undefined) { out.missed.push({ ...where, why: `How many ${key} a month is not known.`, uses: key }); continue }

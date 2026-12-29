@@ -4,6 +4,7 @@ import { AreaIcon, H, Shape, W, kindOf } from './kinds'
 import { PatternIcon, patternOf } from './patterns'
 import { graph, opened, trail } from './flow'
 import { fitWords } from './fit'
+import { ProjectHead } from './costview'
 import { HeadPins, Pins } from './pins'
 import { SH, SW, type StepKind } from './steps'
 import { projectOf, statuses, useBoard, type BEdge, type BNode } from './store'
@@ -58,11 +59,11 @@ export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
 
 const zoomOf = (s: { transform: [number, number, number] }) => Math.round(s.transform[2] * 20) / 20
 
-export const Box = memo(({ id, type, data, selected, width }: NodeProps<BNode>) => {
+export const Box = memo(({ id, type, data, selected, width, positionAbsoluteX }: NodeProps<BNode>) => {
   const isProject = type === 'project', over = useBoard((s) => s.dropOn === id), locked = useBoard((s) => s.readOnly || s.view !== 'boxes')
   const slot = useBoard((s) => (s.held?.slot?.id === id ? `slot-${s.held.slot.end}` : s.held?.slot !== undefined && s.held.lead === id ? 'lifted' : ''))
   const zoom = useViewportStore(zoomOf), empty = useBoard((s) => isProject && !s.nodes.some((n) => n.parentId === id))
-  const style = { '--c': data.color ?? 'var(--quiet)', '--up': Math.min(3.2, Math.max(1, 0.8 / Math.max(zoom, 0.1))) } as CSSProperties
+  const up = Math.min(3.2, Math.max(1, 0.8 / Math.max(zoom, 0.1))), style = { '--c': data.color ?? 'var(--quiet)', '--up': up } as CSSProperties
   return (
     <div className={`box ${type} a-${data.kind} ${selected ? 'on' : ''} ${over ? 'over' : ''} ${slot}`} style={style}>
       <NodeResizer isVisible={!!selected && !locked} minWidth={230} minHeight={110} onResizeStart={() => useBoard.getState().remember()} />
@@ -70,7 +71,7 @@ export const Box = memo(({ id, type, data, selected, width }: NodeProps<BNode>) 
         {data.guide.columns.map((c, i) => <div key={i} className="column" style={{ left: c.x, width: c.w, bottom: data.guide!.band ? `calc(100% - ${data.guide!.band.y}px)` : 0 }}><b>{c.name}</b></div>)}
         {data.guide.band && <div className="band" style={{ top: data.guide.band.y }}><b>{data.guide.band.name}</b></div>}
       </div>}
-      <div className="boxhead">{!isProject && <AreaIcon id={data.kind} />}<span>{data.label}</span><HeadPins data={data} width={width} project={isProject ? id : undefined} up={style['--up' as keyof CSSProperties] as number} /></div>
+      <div className="boxhead">{isProject ? <ProjectHead id={id} data={data} width={width ?? 800} x={positionAbsoluteX} up={up} zoom={zoom} /> : <><AreaIcon id={data.kind} /><span>{data.label}</span><HeadPins data={data} /></>}</div>
       {empty && <p className="hint">Drag components here from the left, or from another project.</p>}
     </div>
   )

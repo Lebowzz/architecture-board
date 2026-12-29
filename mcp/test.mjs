@@ -141,7 +141,7 @@ await test('lists every tool, with annotations', async () => {
   const { tools } = await client.listTools();
   assert.deepEqual(
     tools.map((t) => t.name).sort(),
-    ('open_app get_board list_kinds add_note edit_note add_many tidy add_component add_area add_project update move new_project_from add_library move_project take_place connect update_connection remove focus set_view get_steps set_steps show_steps say ' +
+    ('open_app get_board list_kinds decide add_note edit_note add_many tidy add_component add_area add_project update move new_project_from add_library move_project take_place connect update_connection remove focus set_view get_steps set_steps show_steps say ' +
       'undo redo screenshot list_files use_boards new_file save_version list_versions put_back_project restore_version').split(' ').sort(),
   );
   const get = (name) => tools.find((t) => t.name === name);
@@ -152,6 +152,10 @@ await test('lists every tool, with annotations', async () => {
   assert.deepEqual(['amount', 'to', 'unit', 'per', 'estimate', 'uses_a_month'].filter((k) => !get('add_note').inputSchema.properties[k] || !get('edit_note').inputSchema.properties[k]), []);
   assert.match(get('add_note').description, /never write a total yourself/);
   assert.match(client.getInstructions(), /get_board/);
+  // Claude suggests; the user chooses.
+  assert.match(get('decide').description, /ONLY after the user said/);
+  assert.match(client.getInstructions(), /\(pick\) only after the user said/);
+  assert.doesNotMatch(client.getInstructions() + JSON.stringify(tools), /no reasons/i);
 });
 
 await test('a folder without a board does nothing until the user chose one', async () => {
@@ -165,6 +169,8 @@ await test('a folder without a board does nothing until the user chose one', asy
   assert.equal(fake.to.pop(), undefined);
   assert.equal((await call('add_note', { on: 'c1', kind: 'cost', text: 'x'.repeat(61) })).isError, true, 'notes stay short');
   for (const bad of [{ amount: '40' }, { amount: -1 }, { estimate: 'yes' }, { price: 40 }]) assert.equal((await call('add_note', { on: 'c1', kind: 'cost', text: '€40 a month', ...bad })).isError, true, JSON.stringify(bad));
+  for (const bad of [{ question: 'x'.repeat(61) }, { choices: [{ text: 'x'.repeat(61) }] }, { choices: [{ text: 'A', yes: 'x'.repeat(61) }] }]) assert.match((await call('decide', bad)).text, /Shorten it/);
+  assert.equal((await call('add_note', { on: 'c1', kind: 'decision', text: 'x' })).isError, true, 'decisions have their own tool');
   assert.equal(fake.received.length, 0);
   assert.equal((await call('use_boards', { names: ['Nope'] })).isError, true);
   assert.deepEqual(JSON.parse((await call('use_boards', { names: ['shop'] })).text).boards, ['Shop']);
