@@ -72,8 +72,17 @@ try {
   await call('decide', { on: part('Stock'), question: 'Count per shop, or in all?', choices: [{ text: 'Per shop', yes: 'Each shop sees its own shelves' }, { text: 'In all' }], suggest: 'Per shop' })
   await call('add_note', { on: next.id, kind: 'cost', text: 'About €210 a month' })
   await call('decide', { on: next.id, question: 'Where do the orders go?', choices: [{ text: 'Keep the orders database', yes: 'It works, and it is paid for' }, { text: 'A new one', no: 'A month of moving' }], pick: 'Keep the orders database' })
-  await board.reload(); await board.locator('.part').first().waitFor(); await board.waitForTimeout(1500); await board.locator('[data-do="notes"]').click()
+  await board.reload(); await board.locator('.part').first().waitFor(); await board.waitForTimeout(1500); await board.locator('[data-do="notes"]').click(); await board.waitForTimeout(300); await board.locator('.react-flow__controls-fitview').click(); await board.mouse.move(5, 5)
   await shoot(board, 'notes')
+
+  // The two shops as options, with the new one chosen.
+  const today = now.projects.find((p) => p.name === 'Shop today'), cost = (on, text, amount, more = {}) => call('add_note', { on, kind: 'cost', text, amount, unit: 'EUR', per: 'month', ...more })
+  await cost(orders.id, '€0.02 per order', 0.02, { per: 'order', uses_a_month: 3000 }); await cost(cache.id, 'About 4 days, once', 4, { unit: 'days', per: 'once' }); await cost(today.id, '€120 a month', 120)
+  await call('add_note', { on: today.id, kind: 'risk', text: 'Only one person knows how it works' }); await call('add_note', { on: next.id, kind: 'risk', text: 'Prices can go up each year' })
+  const which = await call('decide', { question: 'Which shop do we go on with?', choices: [{ project: today.id, yes: 'It works, and everyone knows it', no: 'Too slow on Saturdays' }, { project: next.id, yes: 'One assistant for questions and orders', no: 'A few weeks of work' }, { text: 'Sell on a marketplace', no: 'It takes 15% of every order' }], pick: 'Shop next' })
+  await board.reload(); await board.locator('.part').first().waitFor(); await board.waitForTimeout(1500); await board.locator('.mark').first().click(); await board.mouse.move(5, 5); await board.evaluate(() => document.activeElement?.blur())
+  await shoot(board, 'compare')
+  await call('decide', { id: which.id, remove: true })
 
   // Two boards next to each other: the shop, and one made from a ready-made library.
   await call('new_file', { name: 'Assistant' }).catch(() => {}) // made, but there is no window to open it in yet

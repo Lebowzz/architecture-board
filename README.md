@@ -158,6 +158,10 @@ Write down what you decided and why, right on what it is about. The board shows 
 
 Claude can write decisions down for you. It only suggests an answer, until you say which one you choose.
 
+When two or more projects are different ways to do the same thing, compare them as options. A table puts them side by side: why yes, why not, what each costs, its risks, and what is still open. Choose one, and the others go out of sight. Their names stay at the top, in grey with a cross, and one click shows them again.
+
+![The two shops and a marketplace side by side, one column each, with the reasons, costs and risks. Shop next is marked Chosen, and the others Not chosen.](docs/images/compare.png)
+
 Later you can look back. Mark how it turned out, and choose **Decide again** when another answer is better. The old answer stays under **Before this**.
 
 Costs add up by themselves. Beside each project's name, or under it, stands what it costs each month and once, and how many of its parts have a cost at all. A price that is a guess makes the total "About", currencies are kept apart, and a cost nobody noted is "not known", never zero. For a price per order, the app asks once how many orders there are a month.
@@ -183,6 +187,9 @@ Costs add up by themselves. Beside each project's name, or under it, stands what
 | Note a cost or a risk | Click a component or a project, choose the kind under **Decisions and notes**, and type a few words. At most four on one thing |
 | Add up what a project costs | Type a cost as you would say it: "about €15 to €30 a month", "€0.30 per order", "$1,200 a year" or "8 days, once". The app shows what it understood as small buttons, so you can correct it. The total stands beside the project's name. Click it to see how it was made and what is missing. If you correct it, the note on the board says the corrected amount |
 | Count older cost notes | Click **Add up** beside the project's name, and choose **Add it** for each one that is right. Leave out totals you wrote by hand, or they would count twice |
+| Compare projects as options | Right-click a project and choose **Compare as options**, type what you have to choose, and tick the projects. An option can also be only a name, for something you ruled out before you drew it. For a decision you already have, open it and choose **Compare side by side** |
+| Fill in the comparison | Click in the table and type. Costs, risks and open questions come from the projects. **Draw it** starts a project for an option that is only a name. At most four options stand side by side |
+| Choose one of the options | Click **Choose this** under its name. Its project is marked **Chosen**, and the others are hidden in every window. Click a grey name with a cross to show that one again, or **Change** in the table to take the choice back |
 | Say how a decision turned out | Open the decision and choose **Right**, **Partly** or **Wrong**. You can add what you learned, up to 60 characters. Nothing is counted, and you can leave it empty |
 | Change your mind later | Open the decision and choose **Decide again**. The question is open again, and the old answer, its reason and how it turned out stay under **Before this** |
 | Be reminded to look back | Open the decision and choose **In 3 months** or **In a year**. On that day it moves to **Look back** in the list. Nothing pops up |
@@ -226,7 +233,7 @@ Costs add up by themselves. Beside each project's name, or under it, stands what
 | Copy or move to another project | Drag it there, or right-click it and pick the project under **Copy to** or **Move to** |
 | Show one project in its own window | Right-click the project and choose **Open in its own window**. It is the same board, so every window shows each change at once, and undo works in all of them |
 | Drag from one window to another | Drag a component past the edge of the window and drop it in the other one. On a component there, it comes after that one. This also works between windows with different boards |
-| Hide projects | Right-click a project and choose **Hide this project**. It stays on the board. Click its name at the top to show it again |
+| Hide projects | Right-click a project and choose **Hide this project**. It is hidden in this browser only, and stays on the board. Click its name at the top to show it again |
 | Undo, redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
 | See all keys and mouse actions | Press **?** |
 | Tidy up | In Boxes, choose **Tidy up**. Everything goes neatly next to each other, wider than tall |

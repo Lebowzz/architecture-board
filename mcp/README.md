@@ -42,7 +42,7 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | `list_kinds` | Lists the kinds of components and areas |
 | `add_component`, `add_area`, `add_project` | Add something to the board |
 | `add_many` | Adds many components and connections in one call, as one step to undo |
-| `decide` | Write down a decision or an open question, with choices and short reasons, or change one. Claude marks a choice as chosen only after you said so. Until then it suggests |
+| `decide` | Write down a decision or an open question, with choices and short reasons, or change one. Claude marks a choice as chosen only after you said so. Until then it suggests. When the choices are projects on the board, it links them, so you can compare them side by side |
 | `look_back` | Write down how a decision turned out and what was learned, set a reminder, or open the question again. Claude records an outcome only after you said so |
 | `add_note`, `edit_note` | Write, change or remove a short note, such as a cost or a risk. A cost also takes `amount`, `to`, `unit`, `per` and `estimate`, so the app can add it up. Prices Claude finds are estimates. Only you can say that a price is certain, or how many orders there are a month (`uses_a_month`) |
 | `update` | Changes a component, area or project |
@@ -54,12 +54,12 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | `tidy` | Puts everything in Boxes neatly next to each other |
 | `remove` | Deletes things; a box takes its contents along |
 | `take_place` | Puts one component in the place of another, with its connections |
-| `focus` | Moves your view to certain things |
+| `focus` | Moves your view to certain things, or opens a decision as a table with its choices side by side |
 | `set_view` | Switches between the Flow, Services and Boxes views |
 | `get_steps`, `set_steps`, `show_steps` | Read, write or open the steps inside a component |
 | `say` | Shows a message beside Claude's cursor |
 | `undo`, `redo` | Step back or forward |
-| `screenshot` | Takes a picture of the board, of one project, or of a few components up close |
+| `screenshot` | Takes a picture of the board, of one project, or of a few components up close. While a decision is open side by side, it takes a picture of that table |
 | `list_files` | Lists the boards of this folder, and the names of the others |
 | `use_boards` | Chooses which boards this folder, or only this session, works with |
 | `new_file` | Makes a new board for this folder |

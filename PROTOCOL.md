@@ -24,10 +24,11 @@ Claude --stdio--> mcp/index.mjs --WebSocket--> server/index.mjs --WebSocket--> t
 
 A board is `{ nodes, edges, decisions?, uses? }`. In the app that whole is the type `Full` in `src/store.ts`; whatever saves, undoes, copies or compares a whole board uses it.
 
-- `decisions`: a list. Each has `id`, `on?` (id of a component, area or project), `was?` (its name, once it is gone), `status?` (`true`: this says why the component has its status), `question?`, `choices` (`{ id, text, yes?, no?, project? }`), `picked?` and `suggested?` (ids of a choice), `date?` (`2026-09-14`). See `src/decisions.ts`.
+- `decisions`: a list. Each has `id`, `on?` (id of a component, area or project), `was?` (its name, once it is gone), `status?` (`true`: this says why the component has its status), `question?`, `choices` (`{ id, text, yes?, no?, project?, shown? }`), `picked?` and `suggested?` (ids of a choice), `date?` (`2026-09-14`). See `src/decisions.ts`.
 - Looking back: `turned?` (`right`, `partly`, `wrong`) and `learned?` are about the answer in `picked`. `look_back?` is the day to look at it again, on the user's own calendar. `before?` lists earlier answers, the latest first: `{ answer, why?, date?, until?, turned?, learned? }`. When `picked` changes, what was said about the old answer goes to `before` with it.
 - `uses`: how many a month, by name, such as `{ "orders": 3000 }`. A cost `per` "order" uses `orders`.
 - A note of kind `cost` has besides `id`, `kind` and `text`: `amount`, `to?` (the higher end of a range), `unit` (a currency code, or `days`), `per` (`month`, `year`, `once`, or what it is paid for in the singular), `estimate?` and `date?` (`2026-11-12`). Without `amount` it is an older note, or one that could not be read: it is shown, but in no total until the person confirms it. `out: true` means the person left it out. A board with amounts is saved as format 2 too.
+- A choice with `project` is drawn by that project, and its `text` follows the name of the project. When one of the choices is picked, the projects of the others are hidden in every window. That is worked out from the decisions and not saved, except `shown: true` on a choice that is in sight anyway. A project stays in sight when it is picked in another decision, when it is a choice in one that is still open, or when nothing else would be left. See `src/options.ts`.
 - A file is `{ app, format: 1, rev, board }`. With decisions or uses it is `{ app, format: 2, rev, content }`, and the same for versions and exported copies. An app refuses a file with a higher `format` than it knows, and leaves it as it is. Version 1.12.2 and older do not look at `format`. They find no `board` in a format 2 file, say "This is not an architecture board" and do not touch it. Raise `FORMAT` in `server/files.mjs` and `src/store.ts` when an older app would lose something.
 - A board saved without the key `decisions` or `uses` keeps the ones it has. Send `[]` or `{}` to empty them.
 - Notes of the kinds `question` and `decision` in older boards are read as decisions, whole. The file changes only with the next edit.
@@ -46,7 +47,7 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 
 | cmd | args | result |
 |---|---|---|
-| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color,short_notes,total?}], areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,short_notes:[{id,kind,text,…cost}],status,status_why,pattern,importance,steps,in,project,from}], connections:[{id,from,to,label,dashed}], decisions:[{id,on,about,why_status?,question,open,date,turned,learned,look_back,look_back_now?,before,choices:[{id,text,yes,no,project,chosen?,suggested?}]}], uses }`. `about` is a name; `on` is left out when it is gone. The text of a cost is the one on the board, so it says the amount that counts |
+| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color,short_notes,total?,choice?:{is,decision,hidden?}}] (`is`: `chosen`, `suggested` or `not chosen`), areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,short_notes:[{id,kind,text,…cost}],status,status_why,pattern,importance,steps,in,project,from}], connections:[{id,from,to,label,dashed}], decisions:[{id,on,about,why_status?,question,open,date,turned,learned,look_back,look_back_now?,before,choices:[{id,text,yes,no,project,chosen?,suggested?}]}], uses }`. `about` is a name; `on` is left out when it is gone. The text of a cost is the one on the board, so it says the amount that counts |
 | `list_kinds` | | `{ components:[{kind,name,category,hint}], areas:[{kind,name,hint}], patterns:[{pattern,name,hint}] }` |
 | `add_component` | `kind, name, detail?, notes?, status?, pattern?, importance?, in?` (box id) | `{ id, name, kind }` |
 | `add_area` | `kind, name, in?` | `{ id }` |
@@ -57,7 +58,7 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 | `add_library` | `library` (from `list_kinds`), `name?` | `{ id }` (project) |
 | `new_project_from` | `id` (project), `name?, structure_only?` | `{ id }` |
 | `add_many` | `projects?, areas?, components?, connections?`: lists with the arguments of the single commands, `ref` for a name of your own, `short_notes?:[{kind,text,…cost}]`; `in`, `from` and `to` take a ref or an id | `{ made:[{ref,id,name,kind}], connections:[{id,from,to}] }`. All or nothing, one step to undo |
-| `decide` | `id?` (to change one), `on?` (id; empty for the whole board), `question?` (up to 60 characters), `choices?:[{id?,text,yes?,no?,project?,remove?}]` (text up to 40, reasons up to 60, at most 5; matched by id or text, others stay), `suggest?`, `pick?` (text or id of a choice, empty clears it; `pick` only after the user said so), `remove?` | the decision, as in `get_board` |
+| `decide` | `id?` (to change one), `on?` (id; empty for the whole board), `question?` (up to 60 characters), `choices?:[{id?,text,yes?,no?,project?,remove?}]` (text up to 40, or only `project`, and then it has the name of that project; reasons up to 60, at most 5; matched by id, text or project, others stay), `suggest?`, `pick?` (text or id of a choice, empty clears it; `pick` only after the user said so), `remove?` | the decision, as in `get_board` |
 | `look_back` | `id`, `turned?` (`right`, `partly`, `wrong`, empty clears it), `learned?` (up to 60 characters), `before?` (1 is the latest earlier answer: then this is about that one), `remind?` (`3 months`, `1 year`, empty for never), `again?` (opens the question again). `turned` and `learned` only after the user said so | the decision, as in `get_board` |
 | `add_note` | `on` (id), `kind` (`cost`, `risk`, `note`; `question` and `decision` from older versions become decisions), `text` (up to 60 characters; at most 4 on one thing). For a cost also `amount?, to?, unit?, per?, estimate?, uses_a_month?` | `{ note, on, all, project_total? }` |
 | `edit_note` | `on`, `note` (id), `kind?`, `text?` (empty removes it), and the same for a cost | `{ on, all, project_total? }` |
@@ -66,14 +67,14 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 | `update_connection` | `id, label?, dashed?, flip?` | `{ id }` |
 | `remove` | `join?` (one component: connects what was around it), `ids[]` (components, boxes or connections; a box takes its contents along) | `{ removed }` |
 | `take_place` | `id`, `of` (components of one project; `of` is removed), `decision?` (`true`: also write down that `id` is the answer now and `of` was before it, as one step to undo) | `{ id, connections, decision? }` |
-| `focus` | `ids[]` (empty = whole board) | `{}` |
+| `focus` | `ids?[]` (empty = whole board) or `decision?` (id: opens the table with its choices side by side) | `{}`, or `{ showing }` with the question |
 | `set_view` | `view` (`flow`, `services` or `boxes`), `structure_only?`, `side_by_side?` (flow) | `{ view, structure_only }` |
 | `get_steps` | `id` | `{ stages }` |
 | `set_steps` | `id, stages:[{name, loop?, steps:[{id,name,kind,detail?,warn?,next?:[{to,label?}],uses?:[{id,label?}]}]}]` | `{ id }` |
 | `show_steps` | `id?` (none closes it) | `{ id }` |
 | `say` | `text` (shown beside the cursor) | `{}` |
 | `undo`, `redo` | | `{ done: boolean }` |
-| `screenshot` | `project?` (id) or `ids?[]` (only these, enlarged) | `{ png: "<base64>", width, height }` |
+| `screenshot` | `project?` (id) or `ids?[]` (only these, enlarged). A project that was not chosen is shown only for the picture. While the table of a decision is open, a picture without either shows that table | `{ png: "<base64>", width, height }` |
 | `list_files` | | `{ current, folder, files:[{name,modified}] }` |
 | `open_file` | `name` | `{ name }` |
 | `new_file` | `name, example?` (boolean) | `{ name }` |
