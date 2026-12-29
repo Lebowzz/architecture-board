@@ -3,7 +3,7 @@
 import dagre from '@dagrejs/dagre'
 import { H, W } from './kinds'
 import { bent, type P } from './lines'
-import { make } from './store'
+import { make, withInside } from './store'
 import { panel, type Panel } from './steps'
 import { structure } from './structure'
 import { inOrder, abs, isBox, projectOf, size, useBoard, type BEdge, type BNode, type Board, type Data, type Level, type View } from './store'
@@ -213,7 +213,19 @@ function flowBoard(b: Board, across: boolean): Board {
   return result
 }
 
-type Seen = Board & { view: View; open?: string; plain?: boolean; across?: boolean }
+type Seen = Board & { view: View; open?: string; plain?: boolean; across?: boolean; only?: string; hidden?: string[] }
+
+let part: { nodes?: BNode[]; edges?: BEdge[]; only?: string; hidden?: string[]; out?: Board } = {}
+/** Leaves out the projects that are hidden, or all others in a window that shows only one. */
+export function within<T extends Board & { only?: string; hidden?: string[] }>(s: T): T {
+  const one = s.only && s.nodes.some((n) => n.id === s.only) ? s.only : undefined, off = one ? [] : s.hidden?.filter((id) => s.nodes.some((n) => n.id === id)) ?? []
+  if (!one && !off.length) return s
+  if (!part.out || part.nodes !== s.nodes || part.edges !== s.edges || part.only !== one || part.hidden !== s.hidden) {
+    const gone = withInside(s.nodes, off), ids = one ? withInside(s.nodes, [one]) : new Set(s.nodes.filter((n) => !gone.has(n.id)).map((n) => n.id))
+    part = { nodes: s.nodes, edges: s.edges, only: one, hidden: s.hidden, out: { nodes: s.nodes.filter((n) => ids.has(n.id)), edges: s.edges.filter((e) => ids.has(e.source) && ids.has(e.target)) } }
+  }
+  return { ...s, ...part.out }
+}
 /** The component whose steps are on screen, if there is one. */
 export const opened = (s: Seen) => (s.view === 'flow' && s.open ? s.nodes.find((n) => n.id === s.open && n.data.stages?.length) : undefined)
 
@@ -238,7 +250,7 @@ function openBoard(base: Board, s: Seen, me: BNode): Board {
 }
 
 /** The parts and links being looked at: all of them, or only the structure. */
-export const graph = (s: Seen): Board => (s.view !== 'flow' ? s : s.plain ? structure(s) : withAreas(s))
+export const graph = (all: Seen): Board => { const s = within(all); return s.view !== 'flow' ? s : s.plain ? structure(s) : withAreas(s) }
 
 let areaBoard: { nodes?: BNode[]; edges?: BEdge[]; out?: Board } = {}
 /** Flow has no areas. One that is itself connected to something is drawn as a component, or its connections would be lost. */
@@ -252,6 +264,7 @@ function withAreas(s: Board): Board {
 
 /** The board as it is on screen, in the view the person chose. */
 export function shown(s: Seen = useBoard.getState()): Board {
+  s = within(s)
   if (s.view === 'boxes') return s
   const base = flowBoard(graph(s), !!s.across), me = opened(s)
   return me ? openBoard(base, s, me) : base

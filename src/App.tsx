@@ -2,20 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, SelectionMode, useReactFlow, useViewportStore } from '@xyflow/react'
 import { AreaIcon, Shape, areas, categories, kindOf, kinds } from './kinds'
 import { abs, boardText, boxAt, colors, inOrder, isBox, lasso, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
-import { api, useDisk, type Version } from './disk'
-import { framed, go, tab, together } from './panes'
+import { api, useDisk, type Version, hooks, hiddenOn } from './disk'
+import { framed, go, tab, together, hereOnly } from './panes'
 import { Box, Link, Part, Steps } from './canvas'
 import { ClaudeCursor, fit, listen, stage } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
 import { UpdateButton, UpdateDialog, UpdateNotice, look, useUpdates } from './updates'
-import { graph, levelOf, opened, shown } from './flow'
+import { graph, levelOf, opened, shown, within } from './flow'
 import { following } from './carry'
 import { CLIP, clipOf, paste, readClip } from './clip'
 import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
 import { Menu, Picking, cancelPick, link, removeSeen, targetAt, useMenu, give, laterThan, projectAt } from './menu'
 import { LibraryPicker } from './librarypicker'
+import { announce, comeBack, hand, landed, outside, reach } from './live'
 import { PutBackDialog, cameFrom, usePutBack } from './putbackdialog'
 import { Tours, showTours } from './practice/list'
 import { practising } from './practice/boundary'
@@ -26,7 +27,9 @@ const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'Th
 const freeName = (n: string) => { const { files } = useDisk.getState(); let out = n; for (let i = 2; files.some((f) => f.name.toLowerCase() === out.toLowerCase()); i++) out = `${n} ${i}`; return out }
 const fileName = (n: string) => n.replace(/[^\p{L}\p{N} ._()&+-]/gu, ' ').replace(/^[^\p{L}\p{N}]+|[. ]+$/gu, '').slice(0, 70)
 /** A window of its own, or a tab when the app runs in a normal browser. */
-const openApart = async (names: string[]) => { if (practising) throw new Error('This would open in a window of its own. In practice, find it in the menu with the board’s name.'); if (matchMedia('(display-mode: browser)').matches) tab(names); else await api('POST', 'open-window', { boards: names }) }
+const openApart = async (names: string[], project?: string) => { if (practising) throw new Error('This would open in a window of its own. In practice, find it in the menu with the board’s name.'); if (matchMedia('(display-mode: browser)').matches) tab(names, project); else await api('POST', 'open-window', { boards: names, project }) }
+/** Shows one project in a window of its own. It is still the same board. */
+async function projectApart(n: BNode) { const D = useDisk.getState(); await D.flush(); await openApart([D.name!], n.id) }
 /** Copies a project to a board of its own. The project here stays. */
 async function ownBoard(n: BNode) {
   const { nodes, edges, say } = useBoard.getState(), D = useDisk.getState(), clip = readClip(clipOf({ nodes, edges }, [n.id])!.text)!
@@ -39,7 +42,7 @@ const projectsShown = () => shown().nodes.filter((n) => useBoard.getState().view
 /** Adds something at a point. In the Flow view the point only says which project. */
 function place(kind: string, at: { x: number; y: number }, area: boolean) {
   const S = useBoard.getState()
-  if (S.view !== 'boxes') S.addInto(boxAt(projectsShown(), at)?.id, kind, area)
+  if (S.view !== 'boxes') S.addInto(boxAt(projectsShown(), at)?.id ?? S.only, kind, area)
   else S.add(kind, at, area)
 }
 
@@ -100,7 +103,7 @@ function Details() {
   const home = new Set(picked.map((p) => projectOf(nodes, p.id)?.id)), others = nodes.filter((m) => m.type === 'project' && !(home.size === 1 && home.has(m.id)))
   const seen = graph(useBoard.getState()), later = laterThan(picked.map((p) => p.id)) ?? 0
   const ids = picked.map((p) => p.id), movable = picked.every((p) => p.type !== 'project')
-  const row = inOrder(nodes).map((m) => m.id), place = n ? row.indexOf(n.id) : -1
+  const row = inOrder(nodes).map((m) => m.id), seenRow = inOrder(within(S).nodes).map((m) => m.id), place = n ? seenRow.indexOf(n.id) : -1
   const box = n && nodes.find((m) => m.id === n.parentId), inside = n?.type === 'area' ? nodes.filter((m) => m.type === 'part' && withInside(nodes, [n.id]).has(m.id)) : []
   const before = n ? edges.filter((e) => e.target === n.id) : [], after = n ? edges.filter((e) => e.source === n.id) : []
   const steps = (title: string, list: BEdge[], end: 'source' | 'target') => list.length > 0 && <><h3>{title}</h3><ul className="links">{list.map((e) => <li key={e.id}><button onClick={() => S.select([e[end]])}><b>{name(e[end])}</b>{e.data?.label ? `: ${e.data.label}` : ''}</button></li>)}</ul></>
@@ -127,11 +130,11 @@ function Details() {
         {n.type === 'area' && inside.length > 0 && <><h3>Inside it</h3><ul className="links inside-it">{inside.map((m) => <li key={m.id}><button onClick={() => { if (plain && !seen.nodes.some((x) => x.id === m.id)) S.setPlain(false); S.select([m.id]) }}><b>{m.data.label}</b>: {kindOf(m.data.kind).name}</button></li>)}</ul></>}
         {steps('Comes before', before, 'source')}{steps('Comes after', after, 'target')}
       </> : <h2>{picked.length} selected</h2>}
-      {n?.type === 'project' && flowing && row.length > 1 && <><h3>Place among the projects</h3><div className="row">
-        <button data-do="earlier" disabled={place === 0} onClick={() => S.reorder(n.id, row[place - 1])}>{across ? 'Move left' : 'Move up'}</button><button data-do="later" disabled={place === row.length - 1} onClick={() => S.reorder(n.id, row[place + 2])}>{across ? 'Move right' : 'Move down'}</button></div></>}
+      {n?.type === 'project' && flowing && seenRow.length > 1 && <><h3>Place among the projects</h3><div className="row">
+        <button data-do="earlier" disabled={place === 0} onClick={() => S.reorder(n.id, seenRow[place - 1])}>{across ? 'Move left' : 'Move up'}</button><button data-do="later" disabled={place === seenRow.length - 1} onClick={() => S.reorder(n.id, seenRow[place + 2])}>{across ? 'Move right' : 'Move down'}</button></div></>}
       {n?.type === 'project' && <><h3>Undo what changed in it</h3><button data-do="put-back-ask" onClick={() => usePutBack.setState({ ask: { project: n.id } })}>Put it back to how it was…</button></>}
       {n?.type === 'part' && cameFrom(nodes, n) && <button data-do="bring-back" onClick={() => usePutBack.setState({ ask: { project: cameFrom(nodes, n)!.id, node: n.id } })}>Bring it back to {n.data.from}…</button>}
-      {n?.type === 'project' && row.length > 1 && <><h3>Work on it apart</h3><button data-do="own-board" onClick={() => void ownBoard(n).catch(oops)}>Copy to a board of its own</button></>}
+      {n?.type === 'project' && row.length > 1 && <><h3>Work on it apart</h3><button data-do="own-window" title="The same board. Drag components from one window to the other" onClick={() => void projectApart(n).catch(oops)}>Open in its own window</button><button data-do="own-board" onClick={() => void ownBoard(n).catch(oops)}>Copy to a board of its own</button></>}
       {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
       {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
       <div className="send"><span>A new project</span><button onClick={() => { give(ids, S.addProject(), false) }}>Move</button><button onClick={() => { give(ids, S.addProject(), true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(ids, o.id, false)}>Move</button><button onClick={() => give(ids, o.id, true)}>Copy</button></div>)}</>}
@@ -227,7 +230,7 @@ function Toast() {
 
 function Find() {
   const [q, setQ] = useState(''), nodes = useBoard((s) => s.nodes), flow = useReactFlow()
-  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open), plain: useBoard((s) => s.plain) }).nodes
+  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open), plain: useBoard((s) => s.plain), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }).nodes
   const hits = q.trim() ? on.filter((n) => `${n.data.label} ${n.data.detail ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
   const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); if (view === 'services') useBoard.getState().setView('flow'); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
   return (
@@ -243,6 +246,8 @@ function hold(e: unknown, n: BNode, all: BNode[]) {
   const S = useBoard.getState(), was = S.held, p = e as MouseEvent & TouchEvent, at = p.touches?.[0] ?? p.changedTouches?.[0] ?? p, seen = graph(S)
   if (!at || n.type !== 'part' || (!S.plain && S.nodes.find((m) => m.id === n.id)?.type !== 'part') || (was && was.lead !== n.id)) return
   const lead = all.filter((m) => m.type === 'part').map((m) => m.id), ids = was?.ids ?? [...(S.follow ? following(seen, lead) : lead)]
+  if (outside(at)) { reach(at, projectOf(S.nodes, n.id)?.id, heldText(ids, n.id)); S.setHeld({ ids, lead: n.id, x: at.clientX, y: at.clientY, out: true }); S.setDropOn(undefined); return }
+  comeBack()
   const under = document.elementsFromPoint(at.clientX, at.clientY).map((x) => x.closest('.react-flow__node')).filter((x) => !!x), home = projectOf(S.nodes, n.id)?.id
   const spot = under.map((x) => S.nodes.find((m) => m.id === x!.getAttribute('data-id'))).find((m) => m?.type === 'part' && projectOf(S.nodes, m.id)?.id !== home)
   const point = stage.flow!.screenToFlowPosition({ x: at.clientX, y: at.clientY }), box = under.length || document.elementFromPoint(at.clientX, at.clientY)?.closest('.react-flow') ? boxAt(projectsShown(), point)?.id : undefined, to = spot ? projectOf(S.nodes, spot.id)?.id : box
@@ -253,7 +258,7 @@ function hold(e: unknown, n: BNode, all: BNode[]) {
 function carryProject(e: unknown, n: BNode) {
   const S = useBoard.getState(), p = e as MouseEvent & TouchEvent, at = p.touches?.[0] ?? p.changedTouches?.[0] ?? p
   if (!at) return
-  const to = stage.flow!.screenToFlowPosition({ x: at.clientX, y: at.clientY }), all = projectsShown(), order = inOrder(S.nodes).map((m) => m.id), others = order.filter((id) => id !== n.id)
+  const to = stage.flow!.screenToFlowPosition({ x: at.clientX, y: at.clientY }), all = projectsShown(), order = inOrder(within(S).nodes).map((m) => m.id), others = order.filter((id) => id !== n.id)
   const past = others.filter((id) => { const b = all.find((m) => m.id === id)!, s = size(b); return S.across ? to.x > b.position.x + s.w / 2 : to.y > b.position.y + s.h / 2 }).length
   // Nothing to show where it already is.
   S.setHeld({ ids: [n.id], lead: n.id, x: at.clientX, y: at.clientY, slot: past === order.indexOf(n.id) ? null : past < others.length ? { id: others[past], end: 'before' } : { id: others.at(-1)!, end: 'after' } })
@@ -263,13 +268,40 @@ function letGoProject() {
   S.setHeld()
   if (h?.slot) S.reorder(h.lead, h.slot.end === 'before' ? h.slot.id : undefined)
 }
+const heldText = (ids: string[], lead: string) => { const S = useBoard.getState(), more = ids.length - 1; return `${S.mode === 'copy' ? 'Copy' : 'Move'} ${S.nodes.find((n) => n.id === lead)?.data.label}${more > 0 ? ` and ${more} more` : ''}` }
+/** Let go over another window, or over nothing. The change is made here when it is the same board, so it can be undone here too. */
+async function letGoOutside(lead: string[], all: string[], copy: boolean, boxes: boolean) {
+  hooks.dropping = true
+  try {
+    const S = useBoard.getState(), at = await landed()
+    if (boxes) S.unmove()
+    if (!at?.to) return
+    const D = useDisk.getState(), what = (ids: string[]) => (ids.length === 1 ? useBoard.getState().nodes.find((n) => n.id === ids[0])?.data.label : `${ids.length} components`)
+    if (at.board.toLowerCase() === D.name?.toLowerCase()) {
+      const parts = lead.every((id) => graph(S).nodes.some((n) => n.id === id && n.type === 'part')), from = projectOf(S.nodes, lead[0])?.data.label
+      const ids = parts ? S.carry({ ids: lead, to: at.to, after: at.after, copy, follow: !boxes && S.follow, plain: !boxes && S.plain ? (S.tools ? 'tools' : 'only') : undefined }) : S.send(lead, at.to, copy)
+      if (ids.length) announce(at.window, ids, `${copy ? 'Copied' : 'Moved'} ${what(ids)} here${from ? ` from ${from}` : ''}`)
+      useBoard.getState().select(copy ? lead : [])
+    } else {
+      const text = clipOf({ nodes: S.nodes, edges: S.edges }, all, !boxes && S.plain ? (S.tools || !copy ? 'tools' : 'only') : undefined)
+      if (!text) return
+      const name = what(lead)
+      if (!(await hand(at.window, text.text, at.to, at.after))) return S.say('The other window did not take it, so nothing changed here.')
+      if (!copy) S.remove(text.ids, [])
+      S.say(`${copy ? 'Copied' : 'Moved'} ${name} to the board ${at.board}`, !copy)
+    }
+  } finally { hooks.dropping = false; comeBack() }
+}
 function letGo(flip: boolean) {
   const S = useBoard.getState(), h = S.held, lead = S.nodes.filter((n) => n.selected && h?.ids.includes(n.id)).map((n) => n.id)
+  const lead2 = h && (lead.includes(h.lead) ? lead : [h.lead])
+  if (h?.out && lead2) { void letGoOutside(lead2, h.ids, (S.mode === 'copy') !== flip, false).catch(oops); S.setHeld(); S.setDropOn(undefined); return }
   S.setHeld(); S.setDropOn(undefined)
   if (h?.to) S.carry({ ids: lead.includes(h.lead) ? lead : [h.lead], to: h.to, after: h.after, copy: (S.mode === 'copy') !== flip, follow: S.follow, plain: S.plain ? (S.tools ? 'tools' : 'only') : undefined })
 }
 function Held() {
-  const h = useBoard((s) => s.held), nodes = useBoard((s) => s.nodes), mode = useBoard((s) => s.mode)
+  const h = useBoard((s) => s.held), nodes = useBoard((s) => s.nodes), mode = useBoard((s) => s.mode), guest = useBoard((s) => s.guest)
+  if (guest) return <div className="held" role="status" style={{ left: guest.x, top: guest.y }}><b>{guest.what}</b><span>{guest.where}</span></div>
   if (!h) return null
   const name = (id?: string) => nodes.find((n) => n.id === id)?.data.label, more = h.ids.length - 1
   if (h.slot !== undefined) return <div className="held" role="status" style={{ left: h.x, top: h.y }}><b>Move {name(h.lead)}</b><span>{h.slot ? `${h.slot.end === 'before' ? 'Before' : 'After'} ${name(h.slot.id)}` : 'Drag it past another project'}</span></div>
@@ -278,7 +310,7 @@ function Held() {
 
 /** What is shown, the patterns, and what dragging to another project does. */
 function Toolbar() {
-  const across = useBoard((s) => s.across), several = useBoard((s) => s.nodes.filter((n) => n.type === 'project').length > 1)
+  const across = useBoard((s) => s.across), several = useBoard((s) => within(s).nodes.filter((n) => n.type === 'project').length > 1)
   const { view, plain, mode, follow, tools, readOnly } = useBoard(), S = useBoard.getState(), flow = view === 'flow'
   const pick = (on: boolean, text: string, title: string, go: () => void, key: string) => <button key={key} data-take={key} aria-pressed={on} title={title} onClick={go}>{text}</button>
   return (
@@ -312,7 +344,7 @@ function Toolbar() {
 
 /** The patterns on this board. Choosing one lights up the parts that use it. */
 function PatternBar() {
-  const nodes = useBoard((s) => s.nodes), spot = useBoard((s) => s.spot), S = useBoard.getState()
+  const { nodes } = within({ nodes: useBoard((s) => s.nodes), edges: useBoard((s) => s.edges), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }), spot = useBoard((s) => s.spot), S = useBoard.getState()
   const used = patterns.map((p) => ({ ...p, n: nodes.filter((n) => n.data.pattern === p.id).length })).filter((p) => p.n)
   if (!used.length) return null
   return (
@@ -351,17 +383,34 @@ function pasteText(text: string) {
     const B = useBoard.getState()
     if (B.view === 'services') return B.say('Choose Flow or Boxes at the top, then paste.')
     // Where the pointer is. In Flow, a project that was clicked comes first.
-    const over = document.elementFromPoint(mouse.x, mouse.y)?.closest('.react-flow') ? stage.flow!.screenToFlowPosition(mouse) : undefined, projects = B.nodes.filter((n) => n.type === 'project')
+    const over = document.elementFromPoint(mouse.x, mouse.y)?.closest('.react-flow') ? stage.flow!.screenToFlowPosition(mouse) : undefined, projects = within(B).nodes.filter((n) => n.type === 'project')
     const home = () => { try { return JSON.parse(text).home } catch { return undefined } }, to = projects.find((n) => n.selected)?.id ?? (B.view === 'flow' && over ? boxAt(projectsShown(), over)?.id : undefined) ?? projects.find((n) => n.id === home())?.id ?? projects[0]?.id
-    if (!B.paste(text, B.view === 'boxes' && over ? { at: over } : { to })) B.say('That could not be pasted.')
+    if (!B.paste(text, B.view === 'boxes' && over && (!B.only || boxAt(projectsShown(), over)) ? { at: over } : { to })) B.say('That could not be pasted.')
 }
 
 export function App() {
-  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), across = useBoard((s) => s.across), board = useMemo(() => shown({ nodes, edges, view, open, plain, across }), [nodes, edges, view, open, plain, across]), isOpen = !!opened({ nodes, edges, view, open })
+  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), across = useBoard((s) => s.across), only = useBoard((s) => s.only), hidden = useBoard((s) => s.hidden), board = useMemo(() => shown({ nodes, edges, view, open, plain, across, only, hidden }), [nodes, edges, view, open, plain, across, only, hidden]), isOpen = !!opened({ nodes, edges, view, open })
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
-  const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(() => innerWidth > 800 && !framed), [dead, setDead] = useState('')
+  const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(() => innerWidth > (S.only ? 1200 : 800) && !framed), [dead, setDead] = useState('')
   const alt = useRef(false), started = useRef(false)
   stage.flow = flow
+  hooks.toBoard = (x, y) => flow.screenToFlowPosition({ x, y })
+  // A window with one project: the address remembers it, and what is not in it is not selected either.
+  const mainName = only && nodes.find((n) => n.id === only)?.data.label
+  useEffect(() => { if (disk.name) hereOnly(disk.name, only && mainName !== undefined ? { id: only, label: mainName } : undefined) }, [disk.name, only, mainName])
+  useEffect(() => {
+    if ((!only && !hidden.length) || !disk.name || !nodes.length) return
+    if (only && mainName === undefined) { S.setOnly(); S.say('That project is not on this board any more, so this is the whole board.'); return }
+    const seen = new Set(within({ nodes, edges, only, hidden }).nodes.map((n) => n.id)), unseen = nodes.filter((n) => n.selected && !seen.has(n.id))
+    if (!unseen.length) return
+    S.select(nodes.filter((n) => n.selected && seen.has(n.id)).map((n) => n.id))
+    const made = only && unseen.find((n) => n.type === 'project')
+    if (made) S.say(`${made.data.label} is on the board. Choose Whole board at the top to see it.`)
+  }, [nodes, only, hidden, disk.name])
+  /** Leaves projects out of this window. They stay on the board. */
+  const hide = (ids: string[]) => { S.setHidden(ids); if (disk.name) hiddenOn.set(disk.name, ids); void fit() }
+  const offProjects = only ? [] : inOrder(nodes).filter((n) => hidden.includes(n.id))
+  const [away, setAway] = useState(false), from = useRef<{ x: number; y: number; zoom: number }>(undefined)
   useEffect(() => {
     if (started.current) return
     started.current = true
@@ -396,10 +445,14 @@ export function App() {
     const id = setTimeout(() => { const n = shown().nodes.find((m) => m.type === 'steps'); if (n) void flow.fitBounds({ ...n.position, width: n.width!, height: n.height! }, { duration: 450, padding: 0.02 }) }, 80)
     return () => clearTimeout(id)
   }, [open])
-  const over = useCallback((_: unknown, n: BNode, all: BNode[]) => {
+  const over = useCallback((e: unknown, n: BNode, all: BNode[]) => {
     if (n.type === 'project') return
+    const p = e as MouseEvent, leaves = typeof p.clientX === 'number' && outside(p)
+    setAway(leaves)
+    if (leaves) { useBoard.getState().setDropOn(undefined); reach(p, projectOf(useBoard.getState().past.at(-1)?.nodes ?? [], n.id)?.id, heldText(all.map((m) => m.id), n.id)); return }
+    comeBack()
     const now = useBoard.getState().nodes, me = now.find((m) => m.id === n.id)!, a = abs(now, me), s = size(me)
-    useBoard.getState().setDropOn(boxAt(now, { x: a.x + s.w / 2, y: a.y + (me.type === 'area' ? 20 : s.h / 2) }, withInside(now, all.map((m) => m.id)))?.id)
+    useBoard.getState().setDropOn(boxAt(within({ nodes: now, edges: [], only: useBoard.getState().only, hidden: useBoard.getState().hidden }).nodes, { x: a.x + s.w / 2, y: a.y + (me.type === 'area' ? 20 : s.h / 2) }, withInside(now, all.map((m) => m.id)))?.id)
   }, [])
   /** Our own menu in place of the browser's. Text fields keep theirs. */
   const menu = (e: { preventDefault(): void; clientX: number; clientY: number }, what: { node?: string; edge?: string }) => {
@@ -421,7 +474,7 @@ export function App() {
   }
   useEffect(() => { if (!gliding) return; const id = setTimeout(() => setGliding(false), 550); return () => clearTimeout(id) }, [gliding, size0])
   const dot = useViewportStore((s) => Math.round(Math.min(3, Math.max(1, 0.75 / s.transform[2])) * 4) / 4), picking2 = useMenu((s) => !!s.pick)
-  const projects = useMemo(() => { const by = new Map(board.nodes.map((n) => [n.id, n])); return inOrder(nodes).map((n) => by.get(n.id)!) }, [board, nodes])
+  const projects = useMemo(() => { const by = new Map(board.nodes.map((n) => [n.id, n])); return inOrder(nodes).flatMap((n) => by.get(n.id) ?? []) }, [board, nodes])
   const zoomTo = (n: BNode) => { if (view === 'services') { document.querySelector(`.services [data-project="${CSS.escape(n.id)}"]`)?.scrollIntoView({ behavior: 'smooth' }); return }
     const s = size(n); void flow.fitBounds({ x: n.position.x, y: n.position.y - 50, width: s.w, height: s.h + 50 }, { duration: 450, padding: 0.04 }) }
   if (dead) return <main className="dead"><h1>The board could not be opened</h1><p>{dead}</p><button className="solid" onClick={() => location.reload()}>Try again</button></main>
@@ -433,9 +486,11 @@ export function App() {
         <span className={`saved ${disk.state}`} title={disk.problem}>{disk.looking ? 'Old version' : disk.state === 'saved' ? 'Saved' : disk.state === 'saving' ? 'Saving' : 'Not saved'}</span>
         <UpdateButton />
         <nav aria-label="Projects">
-          <button onClick={() => { if (view === 'services') document.querySelector('.services')?.scrollTo({ top: 0, behavior: 'smooth' }); else void fit() }}>All</button>
+          {only && <button data-do="whole-board" title="This window shows one project. Show all of them here" onClick={() => { S.setOnly(); void fit() }}>Whole board</button>}
+          {!only && <button onClick={() => { if (view === 'services') document.querySelector('.services')?.scrollTo({ top: 0, behavior: 'smooth' }); else void fit() }}>All</button>}
           {projects.map((p) => <button key={p.id} onClick={() => zoomTo(p)}><i style={{ background: p.data.color }} />{p.data.label}</button>)}
-          <button data-do="add-project" disabled={readOnly} onClick={() => { S.addProject(); void fit() }}>+ Project</button>
+          {offProjects.map((p) => <button key={p.id} className="off" data-show={p.id} title={`${p.data.label} is hidden. Click to show it`} aria-label={`Show ${p.data.label}`} onClick={() => hide(hidden.filter((id) => id !== p.id))}><i style={{ background: p.data.color }} />{p.data.label}</button>)}
+          {!only && <button data-do="add-project" disabled={readOnly} onClick={() => { S.addProject(); void fit() }}>+ Project</button>}
         </nav>
         <Find />
         <fieldset className="mode" data-tour="views"><legend>View</legend>
@@ -479,8 +534,12 @@ export function App() {
               const to = targetAt(p.clientX, p.clientY)
               if (to) link(c.fromNode.id, to)
             }} connectionMode={ConnectionMode.Loose} connectionRadius={36}
-            onNodeDragStart={(e, n, all) => { if (view === 'boxes') S.remember(); else if (n.type === 'project') carryProject(e, n); else hold(e, n, all) }} onNodeDrag={(e, n, all) => (view === 'boxes' ? over(e, n, all) : n.type === 'project' ? carryProject(e, n) : hold(e, n, all))}
-            onNodeDragStop={(_, n, all) => { if (view === 'boxes') S.drop(all.map((n) => n.id), (mode === 'copy') !== alt.current); else if (n.type === 'project') letGoProject(); else letGo(alt.current) }} nodeDragThreshold={5}
+            onNodeDragStart={(e, n, all) => { from.current = flow.getViewport(); if (view === 'boxes') S.remember(); else if (n.type === 'project') carryProject(e, n); else hold(e, n, all) }} onNodeDrag={(e, n, all) => (view === 'boxes' ? over(e, n, all) : n.type === 'project' ? carryProject(e, n) : (hold(e, n, all), setAway(!!useBoard.getState().held?.out)))} autoPanOnNodeDrag={!away}
+            onNodeDragStop={(_, n, all) => {
+              setAway(false)
+              // Let go outside this window: the view stays where it was before the pointer passed the edge.
+              if (away && n.type !== 'project') { void flow.setViewport(from.current!); if (view === 'boxes') { const ids = all.map((m) => m.id); void letGoOutside(ids, ids, (mode === 'copy') !== alt.current, true).catch(oops); return } }
+              if (view === 'boxes') S.drop(all.map((n) => n.id), (mode === 'copy') !== alt.current); else if (n.type === 'project') letGoProject(); else letGo(alt.current) }} nodeDragThreshold={5}
             nodesDraggable={!readOnly && !isOpen} nodesConnectable={!readOnly && !(plain && view === 'flow')} selectNodesOnDrag={false} elevateNodesOnSelect={false} zIndexMode="manual" selectionMode={SelectionMode.Partial}
             deleteKeyCode={null} minZoom={0.08} maxZoom={2.2} fitView proOptions={{ hideAttribution: false }}>
             <Background variant={BackgroundVariant.Dots} gap={24} size={1.6} />
@@ -507,7 +566,7 @@ export function App() {
       <Held />
       <Picking />
       <PutBackDialog />
-      <Menu oops={oops} zoomTo={zoomTo} fit={() => void fit()} ownBoard={(n) => void ownBoard(n).catch(oops)} paste={copied ? () => pasteText(copied) : undefined} />
+      <Menu hide={hide} apart={(n) => void projectApart(n).catch(oops)} oops={oops} zoomTo={zoomTo} fit={() => void fit()} ownBoard={(n) => void ownBoard(n).catch(oops)} paste={copied ? () => pasteText(copied) : undefined} />
       <ClaudeCursor />
     </div>
   )

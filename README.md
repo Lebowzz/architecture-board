@@ -197,6 +197,9 @@ Right-click a component, a connection, a project or the empty board to see what 
 | Put one project back to how it was | Right-click anywhere in the project and choose **Put … back to how it was…**. Pick an older state. If parts moved to another project, that project keeps its own copy, or gives them back. The rest of the board stays |
 | Bring one moved component back | Right-click it and choose **Bring back to …**, and whether a copy stays |
 | Copy or move to another project | Drag it there, or right-click it and pick the project under **Copy to** or **Move to** |
+| Show one project in its own window | Right-click the project and choose **Open in its own window**. It is the same board, so every window shows each change at once, and undo works in all of them |
+| Drag from one window to another | Drag a component past the edge of the window and drop it in the other one. On a component there, it comes after that one. This also works between windows with different boards |
+| Hide projects | Right-click a project and choose **Hide this project**. It stays on the board. Click its name at the top to show it again |
 | Undo, redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
 | Move a little | Arrow keys in Boxes, with Shift for bigger steps |
 

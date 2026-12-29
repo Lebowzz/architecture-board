@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { following } from './carry'
-import { graph, levelOf, opened } from './flow'
+import { graph, levelOf, opened, within } from './flow'
 import { joins } from './gap'
 import { stage } from './control'
 import { bringBack, cameFrom, usePutBack } from './putbackdialog'
@@ -81,8 +81,8 @@ export function Picking() {
   </>
 }
 
-type Do = { oops(e: unknown): void; zoomTo(n: BNode): void; fit(): void; ownBoard(n: BNode): void; paste?: () => void }
-const icons = { link: 'M7 13l6-6M8 5l2-2a4 4 0 0 1 7 6l-3 2M12 15l-2 2a4 4 0 0 1-7-6l3-2', swap: 'M3 7h12l-3-3M17 13H5l3 3', open: 'M4 5h12M4 10h12M4 15h7', copy: 'M7 7h10v10H7zM13 7V3H3v10h4', cut: 'M5 4l10 10M15 4L5 14M3.500 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12.500 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0', twice: 'M3 3h9v9H3zM8 17h9V8', gone: 'M4 6h12M8 6V3h4v3M6 6l1 11h6l1-11', join: 'M2 10h5M13 10h5M9 7l3 3-3 3', turn: 'M4 8h11l-3-3M16 12H5l3 3', line: 'M3 10h3M8.500 10h3M14 10h3', fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4', undo: 'M7 5L3 9l4 4M3 9h9a4 4 0 0 1 0 8h-2', redo: 'M13 5l4 4-4 4M17 9H8a4 4 0 0 0 0 8h2', first: 'M10 16V4M5 9l5-5 5 5', last: 'M10 4v12M5 11l5 5 5-5', board: 'M2 4h16v12H2zM10 4v12', paste: 'M5 4h10v14H5zM8 2h4v4H8z', all: 'M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z' }
+type Do = { hide(ids: string[]): void; apart(n: BNode): void; oops(e: unknown): void; zoomTo(n: BNode): void; fit(): void; ownBoard(n: BNode): void; paste?: () => void }
+const icons = { hide: 'M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5M4 17L16 3', link: 'M7 13l6-6M8 5l2-2a4 4 0 0 1 7 6l-3 2M12 15l-2 2a4 4 0 0 1-7-6l3-2', swap: 'M3 7h12l-3-3M17 13H5l3 3', open: 'M4 5h12M4 10h12M4 15h7', copy: 'M7 7h10v10H7zM13 7V3H3v10h4', cut: 'M5 4l10 10M15 4L5 14M3.500 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12.500 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0', twice: 'M3 3h9v9H3zM8 17h9V8', gone: 'M4 6h12M8 6V3h4v3M6 6l1 11h6l1-11', join: 'M2 10h5M13 10h5M9 7l3 3-3 3', turn: 'M4 8h11l-3-3M16 12H5l3 3', line: 'M3 10h3M8.500 10h3M14 10h3', fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4', undo: 'M7 5L3 9l4 4M3 9h9a4 4 0 0 1 0 8h-2', redo: 'M13 5l4 4-4 4M17 9H8a4 4 0 0 0 0 8h2', first: 'M10 16V4M5 9l5-5 5 5', last: 'M10 4v12M5 11l5 5 5-5', board: 'M2 4h16v12H2zM10 4v12', paste: 'M5 4h10v14H5zM8 2h4v4H8z', all: 'M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z' }
 
 export function Menu(go: Do) {
   const at = useMenu((s) => s.at), box = useRef<HTMLDivElement>(null), [place, setPlace] = useState<{ x: number; y: number }>()
@@ -110,10 +110,13 @@ export function Menu(go: Do) {
   const send = (text: string, isCopy: boolean) => <div key={text} className="menuchips" role="group" aria-label={text}><small>{text}</small>{others.map((o) => <button key={o.id} role="menuitem" tabIndex={-1} aria-label={`${text} ${o.data.label}`} onClick={() => { close(); give(ids, o.id, isCopy) }}><i style={{ background: o.data.color }} />{o.data.label}</button>)}<button role="menuitem" tabIndex={-1} aria-label={`${text} a new project`} onClick={() => { close(); give(ids, B.addProject(), isCopy) }}>New project</button></div>
   let title: string
   if (raw?.type === 'project') {
-    const row = inOrder(B.nodes).map((m) => m.id), i = row.indexOf(raw.id); title = raw.data.label
+    const row = inOrder(B.nodes).map((m) => m.id), seenRow = inOrder(within(B).nodes).map((m) => m.id), i = seenRow.indexOf(raw.id); title = raw.data.label
     rows.push(item('fit', 'Zoom to this project', () => go.zoomTo(stageNode(raw.id) ?? raw)), item('all', 'Show everything', go.fit))
+    if (!B.only && row.length > 1) rows.push(item('hide', 'Hide this project', () => go.hide([...B.hidden, raw.id]), { off: seenRow.length < 2 }))
+    if (!B.only && seenRow.length < row.length) rows.push(item('all', 'Show the hidden projects', () => go.hide([])))
+    if (row.length > 1) rows.push(item('board', 'Open in its own window', () => go.apart(raw)), B.only ? item('all', 'Show the whole board', () => { B.setOnly(); go.fit() }) : item('open', 'Show only this project here', () => { B.setOnly(raw.id); go.fit() }))
     if (edit) {
-      if (B.view === 'flow' && row.length > 1) rows.push(item('first', B.across ? 'Move left' : 'Move up', () => B.reorder(raw.id, row[i - 1]), { off: !i }), item('last', B.across ? 'Move right' : 'Move down', () => B.reorder(raw.id, row[i + 2]), { off: i === row.length - 1 }))
+      if (B.view === 'flow' && row.length > 1 && !B.only) rows.push(item('first', B.across ? 'Move left' : 'Move up', () => B.reorder(raw.id, seenRow[i - 1]), { off: !i }), item('last', B.across ? 'Move right' : 'Move down', () => B.reorder(raw.id, seenRow[i + 2]), { off: i === seenRow.length - 1 }))
       line(); rows.push(item('open', 'New project from its structure', () => { B.begin(raw.id, true); go.fit() }), item('twice', 'New project from all of it', () => { B.begin(raw.id, false); go.fit() }), back(raw.id))
       if (row.length > 1) rows.push(item('board', 'Copy to a board of its own', () => go.ownBoard(raw)))
       if (go.paste) rows.push(item('paste', 'Paste here', () => { B.select([raw.id]); go.paste!() }, { key: 'Ctrl+V' }))
@@ -152,6 +155,7 @@ export function Menu(go: Do) {
     title = 'Board'
     if (edit) rows.push(item('paste', 'Paste', () => go.paste?.(), { key: 'Ctrl+V', off: !go.paste }))
     rows.push(item('all', 'Select all', () => B.select(seen.nodes.filter((m) => m.type === 'part').map((m) => m.id)), { key: 'Ctrl+A', off: !!opened(B) }), item('fit', 'Show everything', go.fit))
+    if (!B.only && within(B) !== B) rows.push(item('all', 'Show the hidden projects', () => go.hide([])))
     if (edit) { line(); rows.push(item('undo', 'Undo', B.undo, { key: 'Ctrl+Z', off: !B.past.length }), item('redo', 'Redo', B.redo, { key: 'Ctrl+Y', off: !B.future.length })) }
   }
   if (!rows.length) return null

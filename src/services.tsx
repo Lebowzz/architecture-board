@@ -2,6 +2,7 @@
 // It is worked out from the connections and the steps inside each component. Nothing here is saved.
 import { useState } from 'react'
 import { Shape, categories, kindOf } from './kinds'
+import { within } from './flow'
 import { patternOf } from './patterns'
 import { inOrder, statuses, useBoard, type BEdge, type BNode } from './store'
 
@@ -51,7 +52,7 @@ export function services(nodes: BNode[], edges: BEdge[]): Place[] {
 }
 
 export function Services() {
-  const nodes = useBoard((s) => s.nodes), edges = useBoard((s) => s.edges), [only, setOnly] = useState<number>(), all = services(nodes, edges)
+  const board = within({ nodes: useBoard((s) => s.nodes), edges: useBoard((s) => s.edges), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }), [only, setOnly] = useState<number>(), all = services(board.nodes, board.edges)
   const count = (i?: number) => all.reduce((n, p) => n + p.services.filter((s) => i === undefined || s.sort === i).length, 0)
   const some = all.map((p) => ({ ...p, services: p.services.filter((s) => only === undefined || s.sort === only) })).filter((p) => p.services.length)
   const go = (n: BNode) => { const S = useBoard.getState(); if (n.data.stages?.length) S.setOpen(n.id); else { S.setView('flow'); S.select([n.id]) } }

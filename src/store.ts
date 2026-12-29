@@ -10,6 +10,7 @@ import { clipOf, paste, readClip } from './clip'
 import { libraries, libraryBoard } from './libraries'
 import { joined, joins, keepOrder, takeOver } from './gap'
 import { putBack, type PutBack } from './putback'
+import { askedProject } from './panes'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -70,7 +71,7 @@ export function withInside(nodes: BNode[], ids: Iterable<string>): Set<string> {
 /** The projects in the order they are shown. */
 export const inOrder = (nodes: BNode[]) => nodes.filter((n) => n.type === 'project').sort((a, b) => (a.data.order ?? 1e6) - (b.data.order ?? 1e6) || a.position.x - b.position.x || a.position.y - b.position.y)
 /** React Flow needs a parent to come before what is inside it. */
-function sorted(nodes: BNode[]): BNode[] {
+export function sorted(nodes: BNode[]): BNode[] {
   const out: BNode[] = []
   const walk = (parent?: string) => { for (const n of nodes) if (n.parentId === parent) { out.push(n); walk(n.id) } }
   walk(undefined)
@@ -181,8 +182,10 @@ export function parseBoard(text: string): Board {
   nodes = nodes.map((n) => (n.parentId && !nodes.some((m) => m.id === n.parentId && isBox(m)) ? { ...n, parentId: undefined } : n))
   const order = sorted(nodes)
   if (order.length !== nodes.length) throw new Error('This file has components nested inside each other in a loop.')
+  // The same every time, so windows with the same board call a connection the same.
+  const count = new Map<string, number>(), edgeId = (e: any) => { const k = `${e.source}>${e.target}`, n = (count.get(k) ?? 0) + 1; count.set(k, n); return n > 1 ? `${k}#${n}` : k }
   const edges: BEdge[] = raw.edges.filter((e: any) => ids.has(e?.source) && ids.has(e?.target)).map((e: any) => ({
-    id: uid(), type: 'link', source: e.source, target: e.target, zIndex: 5, data: { label: str(e.data?.label), dashed: !!e.data?.dashed },
+    id: edgeId(e), type: 'link', source: e.source, target: e.target, zIndex: 5, data: { label: str(e.data?.label), dashed: !!e.data?.dashed },
   }))
   return { nodes: order, edges }
 }
@@ -203,6 +206,17 @@ const savedView = (): View => { try { return views.find((v) => v === localStorag
 type State = Board & {
   view: View
   setView(v: View): void
+  /** This window shows only this project. The rest of the board is still there. */
+  only?: string
+  setOnly(id?: string): void
+  /** Projects left out in this window, to keep the view clean. Remembered on this computer for each board, and not part of it. */
+  hidden: string[]
+  setHidden(ids: string[]): void
+  /** Something being dragged here from another window */
+  guest?: { x: number; y: number; what: string; where: string }
+  setGuest(g?: State['guest']): void
+  /** Puts back what a drag in Boxes moved, as if it never started */
+  unmove(): void
   /** The pattern being pointed out */
   spot?: string
   /** The component whose steps are shown, and the step being looked at */
@@ -224,7 +238,7 @@ type State = Board & {
   follow: boolean; tools: boolean
   setTake(t: { follow?: boolean; tools?: boolean }): void
   /** Being dragged to another project in the Flow view */
-  held?: { ids: string[]; lead: string; x: number; y: number; to?: string; after?: string; /** A project being dragged to another place: beside which one */ slot?: { id: string; end: 'before' | 'after' } | null }
+  held?: { ids: string[]; lead: string; x: number; y: number; /** The pointer is outside this window */ out?: boolean; to?: string; after?: string; /** A project being dragged to another place: beside which one */ slot?: { id: string; end: 'before' | 'after' } | null }
   setHeld(h?: State['held']): void
   carry(o: Carry): string[]
   /** Starts a new project from another one */
@@ -262,7 +276,7 @@ type State = Board & {
   /** What to put on the clipboard for these. Cutting takes them off the board. */
   clip(ids: string[], cut?: boolean): { text: string; names: string[] } | undefined
   /** False when it is not something copied from a board */
-  paste(text: string, o: { at?: XYPosition; to?: string }): boolean
+  paste(text: string, o: { at?: XYPosition; to?: string; after?: string }): boolean
   nudge(ids: string[], dx: number, dy: number): void
   /** Shows a board that is already on disk. Nothing to undo. */
   show(b: Board): void
@@ -279,7 +293,17 @@ export const useBoard = create<State>((set, get) => {
   /** One undo step per field being typed in, not per letter. */
   const rememberTyping = (key: string) => { if (lastPatch !== key) { remember(); lastPatch = key } }
   const only = (nodes: BNode[], ids: Set<string>) => nodes.map((n) => (!!n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) }))
+  /** The box under a point. In a window with one project that is always something in it, never one that cannot be seen. */
+  const spotBox = (nodes: BNode[], p: XYPosition, not?: Set<string>) => {
+    const id = get().only, own = id && nodes.find((n) => n.id === id)
+    if (!own) return boxAt(nodes, p, new Set([...withInside(nodes, get().hidden), ...(not ?? [])]))
+    const inside = withInside(nodes, [own.id]), seen = new Set(nodes.filter((n) => !inside.has(n.id)).map((n) => n.id))
+    return boxAt(nodes, p, new Set([...seen, ...(not ?? [])])) ?? own
+  }
   return {
+    hidden: [], setHidden: (hidden) => set({ hidden, open: undefined, step: undefined, spot: undefined }),
+    only: askedProject(), setOnly: (id) => { if (get().only !== id) set({ only: id, open: undefined, step: undefined, spot: undefined }) }, setGuest: (guest) => set({ guest }),
+    unmove: () => set((s) => (s.past.length ? { ...s.past.at(-1)!, past: s.past.slice(0, -1), dropOn: undefined } : s)),
     nodes: [], edges: [], past: [], future: [], mode: remembered('mode') === 'move' ? 'move' : 'copy', by: 'You', view: savedView(), plain: remembered('plain') === 'yes', follow: remembered('follow') === 'yes', tools: false,
     setPlain: (plain) => { keep('plain', plain ? 'yes' : 'no'); get().select([]); set({ plain, open: undefined, step: undefined, spot: undefined, listed: false }) },
     across: remembered('across') === 'yes',
@@ -335,7 +359,7 @@ export const useBoard = create<State>((set, get) => {
       const name = isArea ? areas.find((a) => a.id === kind)!.name : kindOf(kind).name
       const n = make(isArea ? 'area' : 'part', { kind, label: name }, at)
       const s = size(n), p = { x: at.x - s.w / 2, y: at.y - (isArea ? 20 : s.h / 2) }
-      const box = boxAt(nodes, at)
+      const box = spotBox(nodes, at)
       const next = settle([...nodes, { ...n, position: p }], new Map([[n.id, p]]), box)
       set({ nodes: only(next, new Set([n.id])), edges: edges.map((e) => ({ ...e, selected: false })) })
       return n.id
@@ -379,7 +403,7 @@ export const useBoard = create<State>((set, get) => {
       if (!tops.length || !before) return
       const inside = withInside(nodes, ids)
       const lead = tops[0], a = abs(nodes, lead), s = size(lead)
-      const box = boxAt(nodes, { x: a.x + s.w / 2, y: a.y + (lead.type === 'area' ? 20 : s.h / 2) }, inside)
+      const box = spotBox(nodes, { x: a.x + s.w / 2, y: a.y + (lead.type === 'area' ? 20 : s.h / 2) }, inside)
       const spots = new Map(tops.map((n) => [n.id, abs(nodes, n)]))
       const crossed = projectOf(nodes, lead.id)?.id !== projectOf(nodes, box?.id)?.id
       const what = tops.length === 1 ? lead.data.label : `${tops.length} components`
@@ -499,7 +523,9 @@ export const useBoard = create<State>((set, get) => {
       if (!clip) return false
       const done = paste(now(), clip, o), n = done.ids.length
       remember()
-      set({ nodes: done.nodes, edges: done.edges, open: undefined, step: undefined, spot: undefined })
+      // Dropped on a component: what was brought comes after it.
+      const first = o.after && done.nodes.some((m) => m.id === o.after) ? done.ids.find((id) => !done.edges.some((e) => e.target === id)) : undefined
+      set({ nodes: done.nodes, edges: first ? [...done.edges, { id: uid(), type: 'link', source: o.after!, target: first, zIndex: 5, data: {} }] : done.edges, open: undefined, step: undefined, spot: undefined })
       get().say(`Pasted ${n === 1 ? done.nodes.find((m) => m.id === done.ids[0])!.data.label : `${n} components`}${done.where ? ` into ${done.where}` : ''}`, true)
       return true
     },

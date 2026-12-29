@@ -5,7 +5,7 @@ import type { ReactFlowInstance } from '@xyflow/react'
 import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
 import { inOrder, abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data, views } from './store'
 import { patternOf, patterns } from './patterns'
-import { levelOf, shown } from './flow'
+import { levelOf, shown, within } from './flow'
 import { readStages } from './steps'
 import { useDisk, windowId } from './disk'
 import { example } from './example'
@@ -291,6 +291,16 @@ const words: Record<string, string> = {
 export async function fit() { await wait(60); await show(shown().nodes.filter((n) => !n.parentId).map((n) => rect(n.id)), true) }
 
 let rest: ReturnType<typeof setTimeout>
+/** In a window with one project: is this about something else on the board? */
+function beyond(cmd: string, args: unknown) {
+  const s = useBoard.getState()
+  if (within(s) === s) return false
+  if (s.only && ['add_project', 'add_library', 'new_project_from', 'move_project'].includes(cmd)) return true
+  if (!onBoard.has(cmd)) return false
+  const seen = within(s), here = new Set([...seen.nodes, ...seen.edges].map((x) => x.id)), all = new Set([...s.nodes, ...s.edges].map((x) => x.id))
+  const some = (v: unknown): boolean => (typeof v === 'string' ? all.has(v) && !here.has(v) : v && typeof v === 'object' ? Object.values(v).some(some) : false)
+  return some(args)
+}
 async function run(m: { id: string; cmd: string; args: any; board?: string; by: string }) {
   clearTimeout(rest)
   meant = m.board
@@ -305,6 +315,7 @@ async function run(m: { id: string; cmd: string; args: any; board?: string; by: 
     // These point at things on the board, which the Services list covers.
     if (useBoard.getState().view === 'services' && onBoard.has(m.cmd)) { useBoard.getState().setView('flow'); await wait(250) }
     if (useBoard.getState().plain && onBoard.has(m.cmd)) { useBoard.getState().setPlain(false); await wait(250) }
+    if (beyond(m.cmd, m.args)) { useBoard.getState().setOnly(); useBoard.getState().setHidden([]); await wait(250); useBoard.getState().say('This is the whole board now, because Claude works on something that was not shown.') }
     const result = await job(m.args ?? {})
     return { id: m.id, ok: true, result }
   } catch (e) {
@@ -325,7 +336,11 @@ export function listen() {
   if (practising) return
   const ws = new WebSocket(`ws://${location.host}/ws?role=app&window=${windowId}`)
   let line = Promise.resolve()
-  const board = () => { if (ws.readyState === 1) ws.send(JSON.stringify({ event: 'board', name: useDisk.getState().name })) }, off = useDisk.subscribe((s, p) => { if (s.name !== p.name) board() })
+  // A window with one project also says what is in it, so a command goes to a window that shows what it is about.
+  const has = () => { const s = useBoard.getState(), b = within(s); if (b === s) return undefined; return [...b.nodes.map((n) => n.id), ...b.edges.map((e) => e.id)] }
+  let said = ''
+  const board = () => { const text = JSON.stringify({ event: 'board', name: useDisk.getState().name, has: has() }); if (ws.readyState === 1 && text !== said) { said = text; ws.send(text) } }
+  const offs = [useDisk.subscribe((s, p) => { if (s.name !== p.name) board() }), useBoard.subscribe((s, p) => { if (s.only !== p.only || s.hidden !== p.hidden || ((s.only || s.hidden.length) && (s.nodes !== p.nodes || s.edges !== p.edges))) board() })]
   ws.onopen = () => { board(); if (document.hasFocus()) ws.send('{"event":"focus"}'); void useDisk.getState().flush().catch(() => {}) }
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data)
@@ -334,10 +349,12 @@ export function listen() {
     else if (m.event === 'changed') {
       // Another window saved this same board. If nothing is waiting here, just show the new state.
       const d = useDisk.getState()
-      if (m.name.toLowerCase() === d.name?.toLowerCase() && d.state === 'saved' && !d.looking) void d.open(d.name!)
+      const stale = () => { const now = useDisk.getState(); if (m.name.toLowerCase() === now.name?.toLowerCase() && now.state === 'saved' && !now.looking && !(m.rev <= now.rev)) void now.open(now.name!) }
+      // Windows in the same browser tell each other what changed, which is on its way.
+      if (m.name.toLowerCase() === d.name?.toLowerCase()) { if (m.rev === undefined) stale(); else setTimeout(stale, 1200) }
     } else if (m.cmd) line = line.then(async () => { const r = await run(m); if (ws.readyState === 1) ws.send(JSON.stringify(r)) })
   }
-  ws.onclose = () => { off(); setTimeout(listen, 1500) }
+  ws.onclose = () => { offs.forEach((off) => off()); setTimeout(listen, 1500) }
   const focus = () => { if (ws.readyState === 1) ws.send('{"event":"focus"}') }
   addEventListener('focus', focus)
   ws.addEventListener('close', () => removeEventListener('focus', focus))

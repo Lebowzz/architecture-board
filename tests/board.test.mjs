@@ -37,7 +37,7 @@ const middle = async (l) => { const b = await l.boundingBox(); return { x: b.x +
 const drag = async (page, a, b) => { await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 6 }); await page.mouse.move(b.x, b.y, { steps: 8 }); await page.mouse.up() }
 const find = (file, name) => file.board.nodes.filter((n) => n.data.label === name)
 const projectOf = (file, n) => { while (n && n.type !== 'project') n = file.board.nodes.find((m) => m.id === n.parentId); return n?.data.label }
-const saved = async (page) => { await page.waitForTimeout(250); await page.locator('.saved.saved').waitFor() ; await page.waitForFunction(() => document.querySelector('.saved')?.textContent === 'Saved') }
+const saved = async (page) => { await page.waitForTimeout(250); await page.locator('.saved.saved').waitFor({ state: 'attached' }); await page.waitForFunction(() => document.querySelector('.saved')?.textContent === 'Saved') }
 /** A board as text, whether or not it has been saved again since. */
 const tidy = (v) => (Array.isArray(v) ? v.map(tidy) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== '' && x !== false && !(Array.isArray(x) && !x.length)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, tidy(x)])) : v)
 const same = (b) => JSON.stringify(tidy({ nodes: b.nodes, edges: b.edges.map((e) => [e.source, e.target, e.data ?? {}]) }))
@@ -50,6 +50,25 @@ async function claude(env, name, boards) {
   await c.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'mcp/index.mjs')], env: { ...env, CLAUDE_PROJECT_DIR: folder, ARCHBOARD_LAUNCH: JSON.stringify([process.execPath, '-e', 'process.exit(1)']) } }))
   if (boards) await c.callTool({ name: 'use_boards', arguments: { names: boards } })
   return c
+}
+/** Real windows next to each other, each at its own place on the screen. */
+async function windows(url, addresses, view = 'flow') {
+  const context = await browser.newContext({ viewport: null }), pages = [], errors = []; context.setDefaultTimeout(8000)
+  await context.addInitScript((v) => { if (!localStorage.getItem('view')) localStorage.setItem('view', v); localStorage.setItem('tours', '{"offer":"done"}') }, view)
+  const start = await context.newPage(); await start.goto(url + '/api/health')
+  for (const [i, a] of addresses.entries()) {
+    const [p] = await Promise.all([context.waitForEvent('page'), start.evaluate((u) => { window.open(u, '_blank', 'popup,width=900,height=800') }, url + a)]), s = await context.newCDPSession(p), { windowId } = await s.send('Browser.getWindowForTarget')
+    p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !m.text().includes('409 (Conflict)') && errors.push(m.text())) // Saving at the same moment is refused once, and then done again.
+    await s.send('Browser.setWindowBounds', { windowId, bounds: { left: i * 1100, top: 0, width: 1100, height: 900 } }); await p.locator('.part').first().waitFor(); pages.push(p)
+  }
+  await start.close(); await pages[0].waitForTimeout(500)
+  for (const p of pages) await p.locator('.react-flow__controls-fitview').click(); await pages[0].waitForTimeout(500)
+  /** From a place in one window to a place in another, with the button held all the way. */
+  const across = async (a, from, b, to, during) => {
+    const at = (p) => p.evaluate(() => ({ x: screenX + (outerWidth - innerWidth) / 2, y: screenY + outerHeight - innerHeight - (outerWidth - innerWidth) / 2 })), A = await at(a), B = await at(b)
+    await a.mouse.move(from.x, from.y); await a.mouse.down(); await a.mouse.move(from.x + 30, from.y + 10, { steps: 4 }); await a.mouse.move(to.x + B.x - A.x, to.y + B.y - A.y, { steps: 12 }); await a.waitForTimeout(150); await during?.(); await a.mouse.up(); await a.waitForTimeout(400)
+  }
+  return { context, pages, errors, across }
 }
 const areaSpot = async (page, name) => { const b = await page.locator('.react-flow__node-area', { hasText: name }).first().boundingBox(); return b }
 
@@ -249,6 +268,69 @@ const tests = {
     const spot = await page.evaluate(() => { const r = [...document.querySelectorAll('.react-flow__node-project')].find((e) => e.textContent.includes('Shop today')).getBoundingClientRect(); for (let y = r.top + 40; y < r.bottom; y += 7) for (let x = r.left + 9; x < r.right; x += 9) if (document.elementFromPoint(x, y)?.classList.contains('react-flow__pane')) return { x, y } }); assert.ok(spot, 'an empty spot in the project'); await page.mouse.click(spot.x, spot.y, { button: 'right' }); await page.locator('.rightmenu').getByRole('menuitem', { name: 'Put Shop today back to how it was…' }).click(); await page.locator('.putback h2', { hasText: 'Put Shop today back' }).waitFor(); await page.getByRole('button', { name: 'Cancel' }).click()
     await menu('s4', 'Put Shop today back to how it was…'); await page.locator('.putback').waitFor()
   }, 'flow'),
+  'two windows, a project in each: they stay the same, and things are dragged across': () => world(async ({ url, env, disk, page }) => {
+    await page.close()
+    const w = await windows(url, ['/?file=Example&project=shop', '/?file=Example&project=next']), [a, b] = w.pages, at = (p, id) => p.locator(`.react-flow__node[data-id="${id}"]`), both = async () => { await saved(a); await saved(b) }
+    const where = (f, id) => projectOf(f, f.board.nodes.find((n) => n.id === id)), orders = (f) => f.board.nodes.filter((n) => n.data.label === 'Orders' && n.data.from === 'Shop today' && projectOf(f, n) === 'Shop next'), view = (p) => p.locator('.react-flow__viewport').getAttribute('style')
+    const pick = (p, what) => p.locator(`[data-take="${what}"]`).click()
+    try {
+      assert.equal(await a.title(), 'Shop today – Architecture board'); assert.equal(await a.locator('.react-flow__node-project').count(), 1); assert.equal(await b.locator('.react-flow__node-project').count(), 1); assert.equal(await at(b, 's4').count(), 0)
+      const f0 = await disk(), n0 = orders(f0).length; let f
+      // A copy, dropped on a component there, comes after it. The view here did not run away.
+      await pick(a, 'copy'); const v = await view(a)
+      await w.across(a, await middle(at(a, 's4')), b, await middle(at(b, 'n5')), async () => { await b.locator('.held', { hasText: 'Copy Orders' }).waitFor(); assert.match(await b.locator('.held').textContent(), /To Shop next, after /); if (process.env.SHOTS) await b.screenshot({ path: process.env.SHOTS }) })
+      await b.locator('.toast', { hasText: 'Copied Orders here from Shop today' }).waitFor(); assert.equal(await b.locator('.held').count(), 0); assert.equal(await view(a), v, 'the view stays'); await both(); f = await disk(); assert.equal(orders(f).length, n0 + 1); assert.ok(f.board.edges.some((e) => e.source === 'n5' && e.target === orders(f)[0].id), 'after the component'); assert.equal(where(f, 's4'), 'Shop today', 'the original stays')
+      // Undo from the other window than the one that did it, and redo from the first.
+      await b.keyboard.press('Control+z'); await both(); assert.equal(same((await disk()).board), same(f0.board)); await a.keyboard.press('Control+y'); await both(); assert.equal(orders(await disk()).length, n0 + 1); await a.keyboard.press('Control+z'); await both()
+      // Changes right after each other in both windows are all kept.
+      await at(b, 'n5').click(); await at(a, 's2').click(); for (const x of ['One', 'Two', 'Three']) { await a.locator('#d-name').fill(`Web ${x}`); await b.locator('#d-name').fill(`Gate ${x}`) } await both(); await a.waitForTimeout(900); await both()
+      f = await disk(); assert.equal(f.board.nodes.find((n) => n.id === 's2').data.label, 'Web Three'); assert.equal(f.board.nodes.find((n) => n.id === 'n5').data.label, 'Gate Three'); for (const p of w.pages) assert.equal(await p.locator('.toast', { hasText: 'another window' }).count(), 0)
+      // An undo that is not visible here is said.
+      for (let i = 0; i < 9 && !(await a.locator('.toast', { hasText: 'Undid a change in Shop next' }).count()); i++) { await a.locator('.react-flow__pane').click({ position: { x: 8, y: 8 } }); await a.keyboard.press('Control+z'); await a.waitForTimeout(250) } await a.locator('.toast', { hasText: 'Undid a change in Shop next' }).waitFor({ timeout: 3000 })
+      while (await a.locator('[data-do="undo"]').isEnabled()) await a.locator('[data-do="undo"]').click(); await both(); assert.equal(same((await disk()).board), same(f0.board))
+      // Moving, from the second window to the first, over its empty space. Outside every window nothing happens.
+      await pick(b, 'move'); for (const p of w.pages) { await p.locator('.react-flow__pane').click({ position: { x: 8, y: 8 } }); await p.locator('.react-flow__controls-fitview').click() } await a.waitForTimeout(400); const m = await middle(at(b, 'n8')); await b.mouse.move(m.x, m.y); await b.mouse.down(); await b.mouse.move(m.x, 2000, { steps: 8 }); await b.mouse.up(); await b.waitForTimeout(400); assert.equal(same((await disk()).board), same(f0.board))
+      const pane = await a.locator('.react-flow__pane').boundingBox(); await w.across(b, await middle(at(b, 'n8')), a, { x: pane.x + 40, y: pane.y + 30 }); await both(); f = await disk(); assert.equal(where(f, 'n8'), 'Shop today', 'moved to the first window'); assert.equal(await at(b, 'n8').count(), 0); assert.equal(await at(a, 'n8').count(), 1); await b.keyboard.press('Control+z'); await both(); assert.equal(same((await disk()).board), same(f0.board))
+      // In Boxes the part goes back to its place here and lands there.
+      for (const p of w.pages) await p.locator('[data-view="boxes"]').click(); await a.waitForTimeout(900); await pick(a, 'copy'); await w.across(a, await middle(at(a, 's4')), b, await middle(at(b, 'n5'))); await both(); f = await disk(); assert.equal(orders(f).length, n0 + 1); assert.deepEqual(f.board.nodes.find((n) => n.id === 's4').position, f0.board.nodes.find((n) => n.id === 's4').position); await a.keyboard.press('Control+z'); await both(); assert.equal(same((await disk()).board), same(f0.board))
+      // Dropped beside the project in Boxes, it stays in the project that is shown.
+      const p0 = await a.locator('.react-flow__pane').boundingBox(); await drag(a, await middle(at(a, 's4')), { x: p0.x + p0.width - 30, y: p0.y + p0.height * 0.4 }); await both(); assert.equal(where(await disk(), 's4'), 'Shop today', 'stays in the project that is shown'); await a.keyboard.press('Control+z'); await both()
+      // Claude works in the window that shows what it is about.
+      const c = await claude(env, 'pair', ['Example']); try { for (const [id, name] of [['n5', 'By Claude'], ['s2', 'Also Claude']]) { const r = await c.callTool({ name: 'update', arguments: { id, name } }); assert.ok(!r.isError, r.content[0].text) } } finally { await c.close() }
+      await both(); await at(a, 's2').filter({ hasText: 'Also Claude' }).waitFor(); await at(b, 'n5').filter({ hasText: 'By Claude' }).waitFor(); assert.equal(await a.locator('.react-flow__node-project').count(), 1); assert.equal(await b.locator('.react-flow__node-project').count(), 1)
+      // Another browser changes the board: it is read again, and the window keeps its project.
+      f = await disk(); f.board.nodes.find((n) => n.id === 'n5').data.label = 'From elsewhere'; const r = await fetch(`${url}/api/files/Example`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rev: f.rev, board: f.board, by: 'You' }) }); assert.ok(r.ok, await r.text()); await at(b, 'n5').filter({ hasText: 'From elsewhere' }).waitFor(); assert.ok(b.url().includes('project=next')); assert.equal(await b.title(), 'Shop next – Architecture board')
+      // The address keeps the project, and the whole board is one click away.
+      await b.reload(); await b.locator('.part').first().waitFor(); assert.equal(await b.locator('.react-flow__node-project').count(), 1); await b.locator('[data-do="whole-board"]').click(); await b.locator('.react-flow__node-project').nth(1).waitFor(); assert.ok(!b.url().includes('project='))
+      assert.deepEqual(w.errors, [])
+    } finally { await w.context.close() }
+  }, 'flow'),
+  'drag to a window with another board': () => world(async ({ url, disk, page }) => {
+    await page.locator('[data-do="files"]').click(); await page.getByRole('button', { name: 'New from the example' }).click(); await page.locator('[data-do="files"]', { hasText: 'Example 2' }).waitFor(); await saved(page); await page.close()
+    const w = await windows(url, ['/?file=Example', '/?file=Example+2']), [a, b] = w.pages, at = (p, id) => p.locator(`.react-flow__node[data-id="${id}"]`)
+    try {
+      const f0 = await disk(), g0 = await disk('Example 2'), n = (f) => find(f, 'Orders').length
+      await a.locator('[data-take="copy"]').click(); await w.across(a, await middle(at(a, 's4')), b, await middle(at(b, 'n5')), () => b.locator('.held', { hasText: 'after' }).waitFor()); await saved(b); let g = await disk('Example 2'); assert.equal(n(g), n(g0) + 1); assert.equal(same((await disk()).board), same(f0.board))
+      const got = g.board.nodes.find((x) => !g0.board.nodes.some((y) => y.id === x.id) && x.data.label === 'Orders'); assert.ok(g.board.edges.some((e) => e.source === 'n5' && e.target === got.id))
+      await a.locator('[data-take="move"]').click(); await w.across(a, await middle(at(a, 's4')), b, await middle(at(b, 'n5'))); await a.locator('.toast', { hasText: 'Moved Orders to the board Example 2' }).waitFor(); await saved(a); await saved(b); assert.equal(n(await disk()), n(f0) - 1); assert.equal(n(await disk('Example 2')), n(g0) + 2)
+      await a.keyboard.press('Control+z'); await saved(a); assert.equal(same((await disk()).board), same(f0.board)); assert.deepEqual(w.errors, [])
+    } finally { await w.context.close() }
+  }, 'flow'),
+  'hide projects': () => world(async ({ page, env, disk }) => {
+    const was = same((await disk()).board), shown = () => page.locator('.react-flow__node-project').count(), head = (name) => page.locator('.react-flow__node-project .boxhead', { hasText: name }), menu = async (name, text) => { await head(name).click({ button: 'right' }); await page.getByRole('menuitem', { name: text }).click() }
+    await menu('Shop today', 'Hide this project'); await page.waitForTimeout(500); assert.equal(await shown(), 1); await page.locator('[data-show="shop"]').waitFor(); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS })
+    await head('Shop next').click({ button: 'right' }); assert.ok(await page.getByRole('menuitem', { name: 'Hide this project' }).isDisabled(), 'one project always stays'); await page.keyboard.press('Escape')
+    // Also in the other views, and after opening the app again.
+    await page.locator('[data-view="services"]').click(); assert.equal(await page.locator('.services h2').count(), 1); await page.locator('[data-view="boxes"]').click(); await page.waitForTimeout(300); assert.equal(await shown(), 1); await page.locator('[data-view="flow"]').click()
+    await page.reload(); await page.locator('.part').first().waitFor(); assert.equal(await shown(), 1); await page.keyboard.press('Control+a'); assert.equal(await page.locator('.details h2').textContent(), `${(await disk()).board.nodes.filter((n) => n.type === 'part' && n.id.startsWith('n')).length} selected`, 'nothing hidden is selected'); await page.keyboard.press('Escape')
+    await page.locator('[data-show="shop"]').click(); await page.waitForTimeout(500); assert.equal(await shown(), 2); assert.equal(same((await disk()).board), was, 'nothing on the board changed')
+    // What Claude works on is shown again.
+    await menu('Shop today', 'Hide this project'); const c = await claude(env, 'hid', ['Example']); try { const r = await c.callTool({ name: 'update', arguments: { id: 's2', name: 'Seen' } }); assert.ok(!r.isError, r.content[0].text) } finally { await c.close() } assert.equal(await shown(), 2)
+    // Both ways to open a project apart.
+    await page.waitForTimeout(900)
+    const [own] = await Promise.all([page.context().waitForEvent('page'), menu('Shop next', 'Open in its own window')]); await own.locator('.part').first().waitFor(); assert.equal(await own.locator('.react-flow__node-project').count(), 1); assert.equal(await own.title(), 'Shop next – Architecture board'); await own.close()
+    await menu('Shop next', 'Show only this project here'); await page.waitForTimeout(400); assert.equal(await shown(), 1); assert.ok(page.url().includes('project=next'))
+  }, 'flow'),
   'boards side by side, and a project on a board of its own': () => world(async ({ page, env, disk }) => {
     // Copy a project out. The board it was on stays the same.
     const was = same((await disk()).board); await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop next' }).click()
@@ -261,6 +343,8 @@ const tests = {
     // The label with the number of steps stays a small label.
     const label = await right.locator('.inside').first().boundingBox(), its = await right.locator('.react-flow__node-part', { has: page.locator('.inside') }).first().boundingBox(); assert.ok(label.height < its.height * 0.5 && label.width < its.width * 0.8, 'label stays small')
     const versions = await right.getByRole('button', { name: 'Versions' }).boundingBox(); assert.ok(versions.x + versions.width <= 1500, 'the header fits')
+    // Dragging from one half to the other.
+    const count = async (n) => find(await disk(n), 'Orders').length, n1 = await count('Shop next'); await left.locator('[data-take="copy"]').click(); await drag(page, await middle(left.locator('.react-flow__node[data-id="s4"]')), await middle(right.locator('.react-flow__node-part', { hasText: 'Gateway' }).first())); await right.locator('.toast', { hasText: 'Pasted Orders into Shop next' }).waitFor(); await page.waitForTimeout(1200); assert.equal(await count('Shop next'), n1 + 1)
     // One session for both, each command in the right half.
     const c = await claude(env, 'both', ['Example', 'Shop next']); try { const r = await c.callTool({ name: 'add_project', arguments: { name: 'Third', board: 'Shop next' } }); assert.ok(!r.isError, r.content[0].text) } finally { await c.close() }
     assert.equal(await right.locator('.react-flow__node-project').count(), 2); assert.equal(await left.locator('.react-flow__node-project').count(), 2)
@@ -452,6 +536,9 @@ const tests = {
 }
 if (process.env.SHOTS) await mkdir(path.join(root, 'tests/shots'), { recursive: true })
 const todo = Object.entries(tests).filter(([n]) => !only || n.includes(only))
-const results = await Promise.all(todo.map(async ([name, run]) => { const t = Date.now(); try { await run(); return `ok    ${name} (${((Date.now() - t) / 1000).toFixed(1)} s)` } catch (e) { process.exitCode = 1; return `FAIL  ${name}\n      ${String(e.stack ?? e).split('\n').slice(0, 7).join('\n      ')}` } }))
+/** A few at a time: with all of them at once, a slow computer fails tests that are fine. */
+const free = [...Array(7)].map(() => Promise.resolve()), next = async () => { const i = await Promise.race(free.map((p, k) => p.then(() => k))); let done; free[i] = new Promise((r) => { done = r }); return done }
+let line = Promise.resolve()
+const results = await Promise.all(todo.map(async ([name, run]) => { const slot = line.then(next); line = slot; const done = await slot, t = Date.now(); try { await run(); return `ok    ${name} (${((Date.now() - t) / 1000).toFixed(1)} s)` } catch (e) { process.exitCode = 1; return `FAIL  ${name}\n      ${String(e.stack ?? e).split('\n').slice(0, 12).join('\n      ')}` } finally { done() } }))
 console.log(results.join('\n'))
 await browser.close()

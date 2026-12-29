@@ -39,8 +39,8 @@ const mine = (host) => [`127.0.0.1:${port}`, `localhost:${port}`].includes(host)
 /** Blocks other websites open in the browser from reaching this server. */
 const sameOrigin = (req) => mine(req.headers.host) && (!req.headers.origin || mine(req.headers.origin.replace(/^http:\/\//, '')))
 
-function openWindow(boards = []) {
-  const url = `http://127.0.0.1:${port}/${boards.length ? '?' + new URLSearchParams(boards.map((b) => ['file', b])) : ''}`
+function openWindow(boards = [], project) {
+  const url = `http://127.0.0.1:${port}/${boards.length ? '?' + new URLSearchParams([...boards.map((b) => ['file', b]), ...(project ? [['project', project]] : [])]) : ''}`
   const env = process.env, tries = process.platform === 'win32'
     ? ['ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'].flatMap((k) => env[k] ? [path.join(env[k], 'Microsoft/Edge/Application/msedge.exe'), path.join(env[k], 'Google/Chrome/Application/chrome.exe')] : [])
     : process.platform === 'darwin' ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'] : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge']
@@ -66,9 +66,10 @@ async function api(req, parts) {
   if (area === 'open-window' && m === 'POST') { 
     // From outside with the token, or from the app itself, which sameOrigin has checked.
     if (!tokenOk(req.headers['x-token']) && !req.headers.origin) throw new files.Problem(403, 'Not allowed.')
-    const { boards = [] } = req.headers['content-type'] ? await body(req) : {}
+    const { boards = [], project } = req.headers['content-type'] ? await body(req) : {}
+    if (project !== undefined && (typeof project !== 'string' || project.length > 100)) throw new files.Problem(400, 'project must be the id of a project.')
     if (!Array.isArray(boards)) throw new files.Problem(400, 'boards must be a list.')
-    openWindow(boards.slice(0, 4).map(files.cleanName)); return {}
+    openWindow(boards.slice(0, 4).map(files.cleanName), project); return {}
   }
   if (area === 'folders' && m === 'GET') return { folders: await files.folders() }
   if (area === 'folders' && m === 'PUT') { const b = await body(req); return files.pair(b.folder, b.boards) }
@@ -82,7 +83,7 @@ async function api(req, parts) {
   const name = rawName ?? ''
   if (!sub) {
     if (m === 'GET') return files.read(name)
-    if (m === 'PUT') { const b = await body(req); const r = await files.save(name, b.rev, b.board, b.by); tell(req, name); return r }
+    if (m === 'PUT') { const b = await body(req); const r = await files.save(name, b.rev, b.board, b.by); tell(req, name, r.rev); return r }
     if (m === 'PATCH') { const r = await files.rename(name, (await body(req)).name); tellAll({ event: 'renamed', name, to: r.name }, req.headers['x-window']); return r }
     if (m === 'DELETE') return files.remove(name)
   }
@@ -120,7 +121,7 @@ let windows = []
 const waiting = new Map()
 let count = 0
 const tellAll = (msg, not) => windows.forEach((w) => w.id !== not && w.send(JSON.stringify(msg)))
-const tell = (req, name) => tellAll({ event: 'changed', name }, req.headers['x-window'])
+const tell = (req, name, rev) => tellAll({ event: 'changed', name, rev }, req.headers['x-window'])
 
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://x'), role = url.searchParams.get('role')
@@ -135,7 +136,7 @@ function appWindow(ws, id) {
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw) } catch { return }
     if (m.event === 'focus') windows = [ws, ...windows.filter((w) => w !== ws)]
-    else if (m.event === 'board') ws.board = typeof m.name === 'string' ? m.name : undefined
+    else if (m.event === 'board') { ws.board = typeof m.name === 'string' ? m.name : undefined; ws.has = Array.isArray(m.has) ? new Set(m.has) : undefined }
     else waiting.get(m.id)?.(m)
   })
   ws.on('close', () => {
@@ -153,7 +154,10 @@ function controller(ws, name) {
 async function run(m, by) {
   const names = new Set(windows.flatMap((w) => w.board?.toLowerCase() ?? []))
   if (m.board === undefined && names.size > 1) return { ok: false, code: 'bad_args', error: 'Several boards are open, and this Claude session does not say which one it means. Restart the session, or reconnect architecture-board with /mcp.' }
-  const win = m.board === undefined ? windows[0] : windows.find((w) => w.board?.toLowerCase() === String(m.board).toLowerCase())
+  const open = windows.filter((w) => m.board === undefined || w.board?.toLowerCase() === String(m.board).toLowerCase())
+  // Windows that show one project come after those with the whole board, unless what is asked is in one of them.
+  const words = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(words) : []), about = open.some((w) => w.has) ? words(m.args).filter((x) => open.some((w) => w.has?.has(x))) : []
+  const win = open.find((w) => !w.has) ?? open.find((w) => about.every((x) => w.has.has(x))) ?? open[0]
   if (!win) return { ok: false, code: 'no_window', error: m.board === undefined ? 'No Architecture board window is open.' : `No window shows the board “${m.board}”.` }
   return (win.line = (win.line ?? Promise.resolve()).then(() => send(win, m, by)))
 }

@@ -9,6 +9,16 @@ export type FileRow = { name: string; modified: string }
 export type Version = { id: string; time: string; label: string; kind: 'auto' | 'named' | 'safety'; by: string; parts: number }
 export const windowId = Math.random().toString(36).slice(2, 10)
 
+/** Filled in by live.ts, which keeps windows with the same board the same. */
+export const hooks = {
+  shown: (_: Board) => {}, changed: (_s: ReturnType<typeof useBoard.getState>, _p: ReturnType<typeof useBoard.getState>) => {}, saved: (_base: number, _rev: number, _b: Board) => {},
+  /** Changes the board without treating it as an edit of this window. */
+  quietly: (f: () => void) => { const was = quiet; quiet = true; try { f() } finally { quiet = was } },
+  /** Something here is not on disk yet. */
+  busy: () => dirty || !!running,
+  toBoard: (x: number, y: number) => ({ x, y }), dropping: false,
+}
+
 class ApiError extends Error { constructor(message: string, public status: number, public latest?: any) { super(message) } }
 export async function api<T = any>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
   let r: Response
@@ -50,8 +60,13 @@ type Disk = {
 let dirty = false, timer: ReturnType<typeof setTimeout> | undefined, running: Promise<void> | undefined, quiet = false
 const last = { get: () => { try { return localStorage.getItem('last-board') } catch { return null } }, set: (n: string) => { try { localStorage.setItem('last-board', n) } catch { /* fine */ } } }
 
+/** The projects that are hidden on a board, on this computer. */
+export const hiddenOn = {
+  get: (name: string): string[] => { try { const v = JSON.parse(localStorage.getItem(`hidden ${name}`) ?? '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [] } catch { return [] } },
+  set: (name: string, ids: string[]) => { try { if (ids.length) localStorage.setItem(`hidden ${name}`, JSON.stringify(ids)); else localStorage.removeItem(`hidden ${name}`) } catch { /* fine */ } },
+}
 /** Puts a board on screen without treating it as an edit. */
-function show(b: Board) { quiet = true; useBoard.getState().show(b); useBoard.setState({ readOnly: false }); quiet = false; dirty = false }
+function show(b: Board) { quiet = true; useBoard.getState().show(b); useBoard.setState({ readOnly: false }); quiet = false; dirty = false; const { nodes, edges } = useBoard.getState(); hooks.shown({ nodes, edges }) }
 
 export const useDisk = create<Disk>((set, get) => ({
   rev: 0, files: [], folder: '', versions: [], state: 'saved',
@@ -66,6 +81,9 @@ export const useDisk = create<Disk>((set, get) => ({
   refresh: async () => { const { files, folder } = await api('GET', 'files'); set({ files, folder }) },
   open: async (name) => {
     await get().flush()
+    // Another board has other projects.
+    if (get().name && get().name !== name) useBoard.getState().setOnly()
+    if (get().name !== name) useBoard.getState().setHidden(hiddenOn.get(name))
     const file = await api('GET', f(name))
     show(parseBoard(JSON.stringify(file.board)))
     set({ name: file.name, rev: file.rev, looking: undefined, state: 'saved', problem: undefined })
@@ -92,13 +110,18 @@ export const useDisk = create<Disk>((set, get) => ({
     if (!dirty || !name || looking) return
     dirty = false
     set({ state: 'saving' })
+    let again = false
     running = (async () => {
       try {
-        const r = await api('PUT', f(name), { rev, board: plain(useBoard.getState()), by: useBoard.getState().by })
+        const { nodes, edges, by } = useBoard.getState(), r = await api('PUT', f(name), { rev, board: plain({ nodes, edges }), by })
         set({ rev: r.rev, state: dirty ? 'saving' : 'saved', problem: undefined })
+        hooks.saved(rev, r.rev, { nodes, edges })
       } catch (e) {
         const err = e as ApiError
-        if (err.status === 409 && err.latest) {
+        // Two windows saved at the same moment. When this one already has what the other saved, it only has to save again.
+        if (err.status === 409 && err.latest) for (let i = 0; i < 20 && get().rev < err.latest.rev; i++) await new Promise((r) => setTimeout(r, 25))
+        if (err.status === 409 && err.latest && get().name === name && get().rev >= err.latest.rev) { dirty = true; again = true }
+        else if (err.status === 409 && err.latest) {
           show(parseBoard(JSON.stringify(err.latest.board)))
           set({ rev: err.latest.rev, state: 'saved' })
           useBoard.getState().say('This board was changed in another window, so I loaded that. Your changes are in the version list.')
@@ -107,6 +130,7 @@ export const useDisk = create<Disk>((set, get) => ({
       } finally { running = undefined }
     })()
     await running
+    if (again) await get().flush()
   },
   loadVersions: async () => { const n = get().name; if (n) { const r = await api('GET', f(n, '/versions')); if (get().name === n) set({ versions: r.versions }) } },
   keep: async (label, by = 'You') => { await get().flush(); const r = await api('POST', f(get().name!, '/versions'), { label, by }); await get().loadVersions(); return r.id },
@@ -144,6 +168,7 @@ function leftHome(old: BNode[], now: BNode[]) {
   return now.filter((n) => n.type === 'part' && was.has(n.id) && projectOf(old, n.id) && projectOf(old, n.id)!.id !== projectOf(now, n.id)?.id)
 }
 useBoard.subscribe((s, p) => {
+  if (!quiet && !useDisk.getState().looking && (s.nodes !== p.nodes || s.edges !== p.edges || s.past !== p.past || s.future !== p.future)) hooks.changed(s, p)
   if (quiet || (s.nodes === p.nodes && s.edges === p.edges) || useDisk.getState().looking) return
   // Selecting or measuring something is not an edit.
   const same = s.nodes.length === p.nodes.length && s.edges.length === p.edges.length
