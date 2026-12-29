@@ -19,16 +19,13 @@ It runs on your own computer. There is no account and no tracking, and your boar
 
 ## Install
 
-> [!IMPORTANT]
-> This repository is private for now. You need a GitHub account that has been given access to it. If the links below say "Page not found", sign in to GitHub first, or ask the owner for access.
+It is free, and you do not need a GitHub account.
 
 ### Windows
 
-1. Sign in to GitHub in your browser and open [this repository](https://github.com/Lebowzz/architecture-board).
-2. Click the green **Code** button, then **Download ZIP**.
-3. Right-click the downloaded file, choose **Extract All**, and open the new folder until you see a file called **Install**.
-4. Double-click **Install** and answer the questions. Windows may ask whether you trust it, because the file is not signed.
-5. If GitHub asks you to sign in, use the account that has access. The app needs this for updates too.
+1. **[Download the ZIP file](https://github.com/Lebowzz/architecture-board/archive/refs/heads/main.zip)**.
+2. Right-click the downloaded file, choose **Extract All**, and open the new folder until you see a file called **Install**.
+3. Double-click **Install** and answer the questions. Windows may ask whether you trust it, because the file is not signed.
 
 You can delete the ZIP file and its folder afterwards.
 
@@ -58,8 +55,6 @@ You need Git, Node.js 22 or newer, and Chrome or Edge. Paste this in a terminal:
 git clone https://github.com/Lebowzz/architecture-board.git ~/architecture-board
 sh ~/architecture-board/installer/install.sh
 ```
-
-If Git does not ask you to sign in and says the repository is not found, sign in with the [GitHub CLI](https://cli.github.com) first (`gh auth login`), then paste it again.
 
 The script adds the app to your apps menu, and asks before it connects Claude Code.
 
@@ -106,7 +101,7 @@ flowchart TB
 | | Where it goes |
 |---|---|
 | Your boards, their versions and settings | They stay on your computer. The app never uploads them |
-| Looking for updates | The app asks GitHub for the newest version, with the GitHub sign-in on your computer. Nothing about your boards is sent |
+| Looking for updates | The app asks GitHub for the newest version. Nothing about you or your boards is sent |
 | Installing an update | The new version comes from GitHub. Packages it needs come from npm, the public library of JavaScript packages |
 | What Claude reads from a board, screenshots included | It becomes part of your conversation with Claude, like anything you type there. If a board must not leave your computer, do not ask Claude to work on it |
 
@@ -256,9 +251,9 @@ The app looks on GitHub for a newer version when a window opens, every hour afte
 
 | What you see | What to do |
 |---|---|
-| The app could not be downloaded | Open this repository in your browser. If you cannot see it there, your account has no access yet |
+| The app could not be downloaded | Check your internet connection, and that you can open this page in your browser. Then run the installer again |
 | The app does not open | Run the installer again. If that does not help, open `Architecture board.cmd` in the app's folder: it shows what is wrong |
-| GitHub could not be reached | Check your internet connection, and that this computer is signed in to GitHub |
+| GitHub could not be reached | Check your internet connection. The app tries again by itself |
 | Two buttons on the Windows taskbar | The pin and the open window are made to share one button, but only in the first profile of Edge or Chrome. With another profile they stay apart. The app works the same |
 
 On Windows, the installer puts the app in `%LOCALAPPDATA%\Programs\architecture-board`. If you run it from a copy you cloned with git yourself, it sets up that copy instead.
@@ -287,3 +282,16 @@ npm run start:test
 - `installer/`: the installers, and the icon. `Install.cmd` and `Uninstall.cmd` start the one for Windows.
 - `docs/`: the pictures on this page. `node docs/make-screenshots.mjs` takes them again.
 - `npm test` builds the app and tests it in a real browser, and tests the installer, all in temporary folders. It takes a few minutes.
+
+## License
+
+Architecture board is licensed under the MIT license with the Commons Clause condition. See [LICENSE](LICENSE) for the full terms. In plain English:
+
+- You may use, change and share Architecture board for free, including at work.
+- You may not sell Architecture board, or a product or service whose value comes mainly from it. Paid hosting or paid support of Architecture board count as selling.
+
+Because of that restriction, Architecture board is source-available, not "open source" as the OSI defines it. If you need different terms, contact the author on GitHub: [github.com/Lebowzz](https://github.com/Lebowzz).
+
+Contributions are accepted under the same [LICENSE](LICENSE). Found a mistake, or have an idea? [Open an issue](https://github.com/Lebowzz/architecture-board/issues). For security problems, see [SECURITY.md](SECURITY.md).
+
+The packages the app uses come from npm, under their own licenses. Architecture board is not made by Anthropic, or by the makers of the libraries it can draw. Their names belong to them.

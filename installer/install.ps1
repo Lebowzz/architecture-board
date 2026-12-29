@@ -252,12 +252,12 @@ function Install-App {
     if (Get-Output $git @('-C', $InstallDir, 'status', '--porcelain', '--untracked-files=no')) { Say '  Some of the app''s own files were changed on this computer. I left them alone, but the app cannot update until they are put back.' 'Yellow' }
   } else {
     Say ''
-    Say 'Downloading the app. If GitHub asks you to sign in, use the account that has access.'
+    Say 'Downloading the app...'
     $null = New-Item -ItemType Directory -Force -Path (Split-Path $InstallDir)
     $ErrorActionPreference = 'Continue'
     & $git clone --quiet --branch main -- $Source $InstallDir | Out-Host
     $ErrorActionPreference = 'Stop'
-    if ($LASTEXITCODE -ne 0) { Stop-Here "The app could not be downloaded. Check your internet connection, and that your GitHub account can open`n$Web`nThen run this installer again." }
+    if ($LASTEXITCODE -ne 0) { Stop-Here "The app could not be downloaded. Check your internet connection, and that you can open this page:`n$Web`nThen run this installer again." }
     Good 'Downloaded the app'
   }
   if (-not $again -or $InstallDir -eq $Usual) { Set-Content -LiteralPath $Mark -Value 'Made by the installer, so the uninstaller may remove this folder.' -Encoding ASCII }

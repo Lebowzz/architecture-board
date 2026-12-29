@@ -66,6 +66,15 @@ try {
   await call('say', { text: 'I added a cache, so the order service answers faster.' })
   await board.screenshot({ path: path.join(out, 'claude.png') }); console.log('claude')
 
+  // A few short notes, and the list of them.
+  const part = (name) => now.components.find((c) => c.name === name).id
+  await call('add_note', { on: part('Shop database'), kind: 'cost', text: '€55 a month' })
+  await call('add_note', { on: part('Stock'), kind: 'question', text: 'Count per shop, or in all?' })
+  await call('add_note', { on: next.id, kind: 'cost', text: 'About €210 a month' })
+  await call('add_note', { on: next.id, kind: 'decision', text: 'Keep the orders database' })
+  await board.reload(); await board.locator('.part').first().waitFor(); await board.waitForTimeout(1500); await board.locator('[data-do="notes"]').click()
+  await shoot(board, 'notes')
+
   // Two boards next to each other: the shop, and one made from a ready-made library.
   await call('new_file', { name: 'Assistant' }).catch(() => {}) // made, but there is no window to open it in yet
   const both = await open(1700, 850, `${url}/?file=Example&file=Assistant`)

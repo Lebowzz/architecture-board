@@ -1,5 +1,5 @@
 // Looks for a newer version on GitHub and installs it. Only what is on the main branch counts.
-// It asks git, so it uses the sign-in this computer already has. Nothing about the person or their boards is sent.
+// It asks git, which reads the public repository. Nothing about the person or their boards is sent.
 import path from 'node:path'
 import { existsSync, promises as fs } from 'node:fs'
 import { exec, execFile } from 'node:child_process'
@@ -21,7 +21,7 @@ let last, at = 0, busy
 export async function check(force) {
   if (busy) return { ...last, busy: true }
   if (last && !force && Date.now() - at < 10 * 60_000) return last
-  last = await look().catch((e) => { console.error(e.message); return { state: 'failed', problem: 'GitHub could not be reached. Check your connection, or that this computer is signed in to GitHub.' } })
+  last = await look().catch((e) => { console.error(e.message); return { state: 'failed', problem: 'GitHub could not be reached. Check your internet connection.' } })
   last.version = versionIn(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
   at = Date.now()
   return last

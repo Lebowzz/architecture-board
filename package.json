@@ -1,8 +1,20 @@
 {
   "name": "architecture-board",
   "private": true,
-  "version": "1.12.0",
+  "version": "1.12.1",
+  "description": "A drawing app for how software fits together, on your own computer, with an MCP server so Claude can draw too",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Lebowzz (https://github.com/Lebowzz)",
+  "homepage": "https://github.com/Lebowzz/architecture-board#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lebowzz/architecture-board.git"
+  },
+  "bugs": "https://github.com/Lebowzz/architecture-board/issues",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node server/index.mjs --open",
     "start:test": "node server/test-version.mjs --open",
