@@ -23,12 +23,12 @@ async function world(job, view = 'boxes') {
   const url = await new Promise((ok, no) => { server.stdout.on('data', (d) => { const m = /http:\/\/127\.0\.0\.1:\d+/.exec(d); if (m) ok(m[0]) }); server.on('exit', () => no(new Error('server stopped'))) })
   const context = await browser.newContext({ viewport: { width: 1500, height: 950 } }), page = await context.newPage(), errors = []
   await context.addInitScript((v) => { if (!localStorage.getItem('view')) localStorage.setItem('view', v); localStorage.setItem('tours', '{"offer":"done"}') }, view)
-  page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && !m.text().includes('400 (Bad Request)') && errors.push(m.text()))
+  page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && !/ (400|422) \(/.test(m.text()) && errors.push(m.text()))
   try {
     await page.goto(url)
     await page.locator('.part').first().waitFor()
     await page.waitForTimeout(700)
-    await job({ page, url, home, env, disk: async (n = 'Example') => JSON.parse(await readFile(path.join(home, `${n}.board.json`), 'utf8')) })
+    await job({ page, url, home, env, disk: async (n = 'Example') => { const f = JSON.parse(await readFile(path.join(home, `${n}.board.json`), 'utf8')); return { ...f, board: f.content ?? f.board } } })
     assert.deepEqual(errors, [], 'errors in the page')
   } finally { await context.close(); const gone = new Promise((r) => server.on('exit', r)); server.kill(); await gone; await rm(home, { recursive: true, force: true, maxRetries: 5 }) }
 }
@@ -353,6 +353,54 @@ const tests = {
     await page.reload(); await right.locator('.part').first().waitFor(); assert.equal(await right.locator('[data-do="files"]').textContent(), 'Shop next')
     await right.locator('[data-do="files"]').click(); await right.locator('[data-do="alone"]').click(); await page.locator('[data-do="files"]', { hasText: 'Shop next' }).waitFor(); assert.equal(await page.locator('iframe').count(), 0)
   }),
+  'decisions and uses stay through everything': () => world(async ({ page, url, home, env, disk }) => {
+    const headers = { 'content-type': 'application/json' }, file = path.join(home, 'Example.board.json'), raw = async (n = 'Example') => JSON.parse(await readFile(path.join(home, `${n}.board.json`), 'utf8')), get = async (p) => (await fetch(`${url}/api/files/${p}`)).json()
+    const put = async (board, p = page) => { const { rev } = await get('Example'), r = await fetch(`${url}/api/files/Example`, { method: 'PUT', headers, body: JSON.stringify({ rev, board, by: 'You' }) }); assert.ok(r.ok, await r.text()); await p.waitForTimeout(1800); await saved(p) }
+    const said = (f) => (f.board.decisions ?? []).map((d) => [d.on ?? d.was ?? '', d.question ?? '', d.choices.map((c) => c.text + (c.id === d.picked ? '!' : '')).join('|')].join('/')).sort(), at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), rename = async (id, name) => { await at(id).click(); await page.locator('#d-name').fill(name); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await saved(page) }
+    // An older board opens and stays as it is on disk. Its questions and decisions are read whole, and one of 60 letters is not cut.
+    const f0 = await raw(), long = 'One database for the shop, the till and the stock, from May.'; assert.equal(long.length, 60); assert.equal(f0.format, 1); assert.ok(!('decisions' in f0.board))
+    f0.board.nodes.find((n) => n.id === 's5').data.pins = [{ id: 'p1', kind: 'cost', text: '€40 a month' }, { id: 'p2', kind: 'decision', text: long }, { id: 'p3', kind: 'question', text: 'Who counts the stock?' }]
+    f0.board.nodes.find((n) => n.id === 's6').data.pins = [{ id: 'p2', kind: 'question', text: 'Search by meaning?' }]
+    await writeFile(file, JSON.stringify(f0)); await page.reload(); await page.locator('.part').first().waitFor(); await page.waitForTimeout(1200); assert.deepEqual(await raw(), f0, 'opening changes nothing')
+    await page.keyboard.press('Control+s'); await page.locator('.toast', { hasText: 'Version saved' }).waitFor()
+    await rename('s7', 'Morning report'); let f = await disk(); const three = [`s5//${long}!`, 's5/Who counts the stock?/', 's6/Search by meaning?/'].sort()
+    assert.deepEqual(said(f), three); assert.deepEqual(find(f, 'Stock')[0].data.pins.map((p) => p.kind), ['cost']); assert.equal((await raw()).format, 2); assert.ok(!(await raw()).board, 'an app from before decisions finds no board, and refuses the file')
+    // Undo does not bring the notes back as notes.
+    await page.keyboard.press('Control+z'); await saved(page); assert.deepEqual(said(await disk()), three); await page.keyboard.press('Control+y'); await saved(page)
+    // Both are kept with the board, also when what saves it does not know them.
+    f = await disk(); await put({ ...f.board, uses: { orders: 3000 } }); await put({ nodes: f.board.nodes, edges: f.board.edges }); f = await disk(); assert.deepEqual(said(f), three); assert.deepEqual(f.board.uses, { orders: 3000 })
+    // Removing what they are about keeps them, with its name.
+    await at('s6').click(); await page.keyboard.press('Delete'); await saved(page); f = await disk(); assert.equal(f.board.decisions.find((d) => d.on === 's6').was, 'Search'); await page.keyboard.press('Control+z'); await saved(page); assert.equal((await disk()).board.decisions.find((d) => d.on === 's6').was, undefined)
+    // A copy in the same board brings none. A cut takes them along.
+    await at('s5').click(); await page.keyboard.press('Control+d'); await saved(page); assert.deepEqual(said(await disk()), three); await page.keyboard.press('Control+z'); await saved(page)
+    // Two windows: a change in one is in the other, and undo in the other takes it back.
+    const two = await page.context().newPage(); await two.goto(`${url}/?file=Example`); await two.locator('.part').first().waitFor(); await two.waitForTimeout(700)
+    await at('s6').click(); await page.keyboard.press('Delete'); await saved(page); await saved(two); await two.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } }); await two.keyboard.press('Control+z'); await saved(two); await saved(page); f = await disk(); assert.deepEqual(said(f), three); assert.deepEqual(f.board.uses, { orders: 3000 }); assert.equal(f.board.decisions.find((d) => d.on === 's6').was, undefined); assert.equal(await page.locator('.toast', { hasText: 'another window' }).count(), 0); await two.close()
+    // A project on a board of its own takes its own along, and this board keeps them.
+    page.context().on('page', (p) => p.close().catch(() => {}))
+    await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop today' }).click(); await page.locator('[data-do="own-board"]').click(); await page.locator('.toast', { hasText: 'board of its own' }).waitFor(); const own = await disk('Shop today')
+    assert.equal(own.board.decisions.length, 3); assert.ok(own.board.decisions.every((d) => own.board.nodes.some((n) => n.id === d.on && ['Stock', 'Search'].includes(n.data.label)))); assert.deepEqual(own.board.uses, { orders: 3000 }); assert.deepEqual(said(await disk()), three)
+    // A new project from this one starts without them, and nothing is lost.
+    await page.locator('[data-do="begin-all"]').click(); await saved(page); assert.deepEqual(said(await disk()), three); await page.keyboard.press('Control+z'); await saved(page)
+    // Out as a file and in again.
+    const [down] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { document.querySelector('.menu').open = true; [...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Export a copy').click() })]), text = await readFile(await down.path(), 'utf8'); assert.ok(!JSON.parse(text).nodes && !JSON.parse(text).board)
+    await page.locator('input[type=file]').setInputFiles({ name: 'Back again.board.json', mimeType: 'application/json', buffer: Buffer.from(text) }); await page.waitForFunction(() => document.querySelector('[data-do="files"]').textContent === 'Back again'); assert.deepEqual(said(await disk('Back again')), three); assert.deepEqual((await disk('Back again')).board.uses, { orders: 3000 })
+    await page.goto(`${url}/?file=Example`); await page.locator('.part').first().waitFor(); await page.waitForTimeout(700)
+    // Putting a project back leaves newer decisions alone. Going back to an old version brings its notes in the new form.
+    f = await disk(); await put({ ...f.board, decisions: [...f.board.decisions, { id: 'late', on: 's4', choices: [{ id: 'a', text: 'Paid first' }], picked: 'a' }, { id: 'all', question: 'When do we open?', choices: [] }] }); const five = [...three, 's4//Paid first!', '/When do we open?/'].sort(); assert.deepEqual(said(await disk()), five)
+    await at('s7').click(); await page.keyboard.press('Delete'); await saved(page); const c = await claude(env, 'shop', ['Example'])
+    try {
+      const call = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }); assert.ok(!r.isError, r.content[0].text); return JSON.parse(r.content[0].text) }
+      const { choices } = await call('put_back_project', { project: 'shop' }), old = choices.find((x) => x.missing_now.length); await call('put_back_project', { project: 'shop', version: old.version, everything: true }); await saved(page); f = await disk(); assert.ok(f.board.nodes.some((n) => n.id === 's7')); assert.deepEqual(said(f), five)
+      const first = (await call('list_versions')).versions.find((v) => v.label === 'Saved version'); await call('restore_version', { id: first.id }); await rename('s7', 'Evening report'); f = await disk(); assert.deepEqual(said(f), three); assert.ok(!f.board.uses)
+      const again = (await call('list_versions')).versions.find((v) => v.label === 'Before going back'); await call('restore_version', { id: again.id }); f = await disk(); assert.deepEqual(said(f), five); assert.deepEqual(f.board.uses, { orders: 3000 })
+    } finally { await c.close() }
+    // A file from a later app is refused and stays as it is. With another board there, that one opens.
+    const later = JSON.stringify({ app: 'architecture-board', format: 3, rev: 9, content: { nodes: [], edges: [], more: [1] } }); await writeFile(path.join(home, 'Later.board.json'), later)
+    for (const [method, body] of [['GET'], ['PUT', { rev: 9, board: { nodes: [], edges: [] } }]]) { const r = await fetch(`${url}/api/files/Later`, { method, headers, body: body && JSON.stringify(body) }); assert.equal(r.status, 422); assert.match((await r.json()).error, /newer version/) }
+    await page.goto(`${url}/?file=Later`); await page.locator('.part').first().waitFor(); await page.locator('.toast', { hasText: 'newer version' }).waitFor(); assert.notEqual(await page.locator('[data-do="files"]').textContent(), 'Later')
+    assert.equal(await readFile(path.join(home, 'Later.board.json'), 'utf8'), later)
+  }, 'flow'),
   'header, details, keys and a narrow window': () => world(async ({ page, url, disk }) => {
     const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), box = (l) => l.boundingBox(), before = same((await disk()).board), inside = async (l) => { const b = await box(l), s = await box(page.locator('.react-flow')); return b.x >= s.x && b.y >= s.y && b.x + b.width <= s.x + s.width && b.y + b.height <= s.y + s.height }
     // The buttons say what is chosen, and close by themselves, with Esc, and with a click elsewhere.

@@ -5,17 +5,15 @@ import { addUp, amountText, costOf, costText, howText, many, partsText, perOf, r
 import { kindOf } from './kinds'
 import { PinIcon } from './pins'
 import { useBoard, type BNode, type Pin } from './store'
-import { canCount, setUse, usesOf } from './uses'
 import './costs.css'
 
 /** People and loose remarks never cost anything, so they are not missing a cost. */
 const aside = (kind: string) => ['people', 'notes'].includes(kindOf(kind).cat)
 let kept: { nodes?: BNode[]; uses?: Uses; by: Map<string, Total> } = { by: new Map() }
 /** The total of a project, worked out once for every state of the board. */
-export function totalOf(id: string, s: { nodes: BNode[] } = useBoard.getState()): Total {
-  const uses = usesOf(s)
-  if (kept.nodes !== s.nodes || kept.uses !== uses) kept = { nodes: s.nodes, uses, by: new Map() }
-  const t = kept.by.get(id) ?? addUp(s.nodes, id, uses, aside)
+export function totalOf(id: string, s: { nodes: BNode[]; uses: Uses } = useBoard.getState()): Total {
+  if (kept.nodes !== s.nodes || kept.uses !== s.uses) kept = { nodes: s.nodes, uses: s.uses, by: new Map() }
+  const t = kept.by.get(id) ?? addUp(s.nodes, id, s.uses, aside)
   kept.by.set(id, t)
   return t
 }
@@ -25,7 +23,7 @@ const showCosts = (of: string) => useCosts.setState({ of })
 // ---- Beside the name of a project
 type Head = { pills: string[]; gap?: string; /** Nothing is added up yet, but there is something to add */ ask?: string }
 /** As text, so a project is only drawn again when its total changes. */
-export function headOf(id: string, s: { nodes: BNode[] }): string {
+export function headOf(id: string, s: { nodes: BNode[]; uses: Uses }): string {
   if (!s.nodes.some((n) => n.data.pins?.some((p) => p.kind === 'cost'))) return ''
   const t = totalOf(id, s), pills = totalTexts(t), open = t.missed.filter((m) => !m.out), here = open.filter((m) => m.on !== id).length
   if (!pills.length) return here ? JSON.stringify({ pills, ask: `Add up ${here} ${here === 1 ? 'cost' : 'costs'}` } satisfies Head) : ''
@@ -56,9 +54,8 @@ export function HeadTotal({ id, text, label, width, up }: { id: string; text: st
 const often = (per: string) => (per === 'month' ? 'Each month' : per === 'year' ? 'Each year' : per === 'once' ? 'Once' : `For each ${per}`)
 /** Asks how many there are a month, once for the whole board. */
 export function UsesField({ name }: { name: string }) {
-  const has = useBoard((s) => usesOf(s)[name]), off = useBoard((s) => !!s.readOnly), [text, setText] = useState<string>(), id = `uses-${name.replace(/ /g, '-')}`
-  const save = () => { if (text === undefined) return; const n = text.trim() ? Number(text) : undefined; if (n !== has && (n === undefined || (Number.isFinite(n) && n >= 0 && n <= 1e9))) setUse(name, n === undefined ? n : +n.toFixed(6)); setText(undefined) }
-  if (!canCount) return null
+  const has = useBoard((s) => s.uses[name]), off = useBoard((s) => !!s.readOnly), [text, setText] = useState<string>(), id = `uses-${name.replace(/ /g, '-')}`
+  const save = () => { if (text === undefined) return; const n = text.trim() ? Number(text) : undefined; if (n !== has && (n === undefined || (Number.isFinite(n) && n >= 0 && n <= 1e9))) useBoard.getState().setUses(name, n === undefined ? n : +n.toFixed(6)); setText(undefined) }
   return <div className="usesfield"><label htmlFor={id}>How many {name} a month?</label><input id={id} type="number" min={0} max={1e9} step="any" disabled={off} value={text ?? has ?? ''} onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save() } }} /></div>
 }
 
@@ -119,7 +116,7 @@ export function CostDialog({ go }: { go(n: BNode): void }) {
   return n?.type === 'project' ? <Made key={n.id} n={n} go={go} /> : null
 }
 function Made({ n, go }: { n: BNode; go(n: BNode): void }) {
-  const nodes = useBoard((s) => s.nodes), readOnly = useBoard((s) => !!s.readOnly), uses = useBoard(usesOf), ref = useRef<HTMLDialogElement>(null), t = addUp(nodes, n.id, uses, aside), S = useBoard.getState()
+  const nodes = useBoard((s) => s.nodes), readOnly = useBoard((s) => !!s.readOnly), uses = useBoard((s) => s.uses), ref = useRef<HTMLDialogElement>(null), t = addUp(nodes, n.id, uses, aside), S = useBoard.getState()
   useEffect(() => { ref.current!.showModal() }, [])
   const to = (id: string) => { const m = nodes.find((x) => x.id === id); ref.current!.close(); if (m) go(m) }
   const asks = [...new Set([...t.missed.flatMap((m) => m.uses ?? []), ...t.sums.flatMap((s) => s.lines.flatMap((l) => (l.times === undefined ? [] : many(l.cost.per))))])]

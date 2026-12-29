@@ -5,9 +5,9 @@ import type { ReactFlowInstance } from '@xyflow/react'
 import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
 import { inOrder, abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data, type Pin, PIN, PINS, pinKinds, uid, views } from './store'
 import { build, type Plan } from './build'
+import { costOf, many } from './costs'
 import { claudeCost, notesOut as pinsOut } from './costargs'
 import { projectNow, totalOut } from './costview'
-import { usesOf } from './uses'
 import { patternOf, patterns } from './patterns'
 import { levelOf, shown, within } from './flow'
 import { readStages } from './steps'
@@ -96,6 +96,14 @@ const named = (id: string) => { const n = node(id); return { id, name: n.data.la
 const pinText = (v: unknown) => { const t = need(v, 'text').replace(/\s+/g, ' '); if (t.length > PIN) throw new Refuse(`A note is one short line of up to ${PIN} characters, and this is ${t.length}. Say only what matters at a glance; put the rest in the component's background with update.`); return t }
 const pinKind = (v: unknown) => { const k = pinKinds.find((x) => x.id === v); if (!k) throw new Refuse(`kind must be one of: ${pinKinds.map((x) => x.id).join(', ')}.`); return k.id }
 const newPins = (v: unknown): Pin[] | undefined => { if (v === undefined) return undefined; if (!Array.isArray(v) || v.length > PINS) throw new Refuse(`short_notes must be a list of up to ${PINS}.`); return v.length ? v.map((p) => costed(p, { id: uid(), kind: pinKind(p?.kind), text: pinText(p?.text) })) : undefined }
+/** How many a month, which only the person knows. It holds for the whole board. */
+const usesIn = (a: any, next: Pin) => {
+  if (a.uses_a_month === undefined) return () => {}
+  const c = costOf(next), n = a.uses_a_month
+  if (!c || ['month', 'year', 'once'].includes(c.per)) throw new Refuse('uses_a_month is only for a cost that is paid for each use, such as per order.')
+  if (typeof n !== 'number' || !(n >= 0 && n <= 1e9) || +n.toFixed(6) !== n) throw new Refuse('uses_a_month must be a number from 0 to 1,000,000,000.')
+  return () => useBoard.getState().setUses(many(c.per), n)
+}
 /** A note with the cost that came with it. */
 const costed = (a: any, next: Pin, was?: Pin): Pin => claudeCost(a, next, was, (why) => new Refuse(why))
 const withTotal = (id: string, kind: string) => { const p = kind === 'cost' ? projectOf(nodesNow(), id) : undefined; return p ? { project_total: projectNow(p.id) } : {} }
@@ -130,7 +138,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     return {
       file: useDisk.getState().name,
       projects: inOrder(some).map((n) => ({ id: n.id, name: n.data.label, color: n.data.color, short_notes: pinsOut(n.data), total: totalOut(n.id) })),
-      uses_a_month: Object.keys(usesOf(useBoard.getState())).length ? usesOf(useBoard.getState()) : undefined,
+      uses_a_month: Object.keys(useBoard.getState().uses).length ? useBoard.getState().uses : undefined,
       areas: some.filter((n) => n.type === 'area').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, in: n.parentId, short_notes: pinsOut(n.data) })),
       components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, short_notes: pinsOut(n.data), status: n.data.status, pattern: n.data.pattern, importance: levelOf(n.data) === 'minor' ? 'supporting' : levelOf(n.data), steps: n.data.stages?.reduce((t, s) => t + s.steps.length, 0), in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
       connections: edges.filter((e) => ids.has(e.source) || ids.has(e.target)).map((e) => ({ id: e.id, from: e.source, to: e.target, label: e.data?.label, dashed: !!e.data?.dashed })),
@@ -163,20 +171,20 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     return named(n.id)
   },
   add_note: async (a) => {
-    const n = node(a.on), pin = costed(a, { id: uid(), kind: pinKind(a.kind), text: pinText(a.text) }), pins = n.data.pins ?? []
+    const n = node(a.on), pin = costed(a, { id: uid(), kind: pinKind(a.kind), text: pinText(a.text) }), pins = n.data.pins ?? [], count = usesIn(a, pin)
     if (pins.length >= PINS) throw new Refuse(`${n.data.label} already has ${PINS} notes, which is the most. Change one with edit_note, or remove one.`)
     if (pins.some((p) => p.kind === pin.kind && p.text.toLowerCase() === pin.text.toLowerCase())) throw new Refuse(`${n.data.label} already says that.`)
     await show([rect(n.id)]); await toNode(n.id); await press()
-    useBoard.getState().setPins(n.id, [...pins, pin])
+    useBoard.getState().setPins(n.id, [...pins, pin]); count()
     return { note: pin.id, on: named(n.id), all: pinsOut(node(n.id).data), ...withTotal(n.id, pin.kind) }
   },
   edit_note: async (a) => {
     const n = node(a.on), pins = n.data.pins ?? [], was = pins.find((p) => p.id === a.note)
     if (!was) throw new Refuse(`${n.data.label} has no note with that id. get_board shows them as short_notes.`, 'not_found')
-    if (['text', 'kind', 'amount', 'to', 'unit', 'per', 'estimate'].every((k) => a[k] === undefined)) throw new Refuse('Say what to change: text, kind, or what it costs. Empty text removes the note.')
-    const words = { ...was, ...(a.kind === undefined ? {} : { kind: pinKind(a.kind) }), ...(a.text ? { text: pinText(a.text) } : {}) }, next = a.text === '' ? was : costed(a, words, was)
+    if (['text', 'kind', 'amount', 'to', 'unit', 'per', 'estimate', 'uses_a_month'].every((k) => a[k] === undefined)) throw new Refuse('Say what to change: text, kind, or what it costs. Empty text removes the note.')
+    const words = { ...was, ...(a.kind === undefined ? {} : { kind: pinKind(a.kind) }), ...(a.text ? { text: pinText(a.text) } : {}) }, next = a.text === '' ? was : costed(a, words, was), count = usesIn(a, next)
     await show([rect(n.id)]); await toNode(n.id); await press()
-    useBoard.getState().setPins(n.id, a.text === '' ? pins.filter((p) => p !== was) : pins.map((p) => (p === was ? next : p)))
+    useBoard.getState().setPins(n.id, a.text === '' ? pins.filter((p) => p !== was) : pins.map((p) => (p === was ? next : p))); count()
     return { on: named(n.id), all: pinsOut(node(n.id).data) ?? [], ...withTotal(n.id, was.kind === 'cost' ? 'cost' : next.kind) }
   },
   add_many: async (a) => {

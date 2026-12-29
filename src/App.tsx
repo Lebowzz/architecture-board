@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import { Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, SelectionMode, useReactFlow, useViewportStore } from '@xyflow/react'
 import { AreaIcon, Shape, areas, categories, kindOf, kinds } from './kinds'
-import { abs, boardText, boxAt, colors, inOrder, isBox, lasso, levels, parseBoard, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
+import { abs, boardText, boxAt, colors, fileText, full, inOrder, isBox, lasso, levels, parseFile, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Status } from './store'
 import { api, useDisk, type Version, hooks, hiddenOn } from './disk'
 import { framed, go, tab, together, hereOnly } from './panes'
 import { Box, Link, Part, Steps } from './canvas'
@@ -36,9 +36,9 @@ const openApart = async (names: string[], project?: string) => { if (practising)
 async function projectApart(n: BNode) { const D = useDisk.getState(); await D.flush(); await openApart([D.name!], n.id) }
 /** Copies a project to a board of its own. The project here stays. */
 async function ownBoard(n: BNode) {
-  const { nodes, edges, say } = useBoard.getState(), D = useDisk.getState(), clip = readClip(clipOf({ nodes, edges }, [n.id])!.text)!
+  const { say, ...S } = useBoard.getState(), D = useDisk.getState(), clip = readClip(clipOf(full(S), [n.id])!.text)!
   await D.refresh()
-  const b = paste({ nodes: [], edges: [] }, clip, {}), { name } = await api('POST', 'files', { name: freeName(fileName(n.data.label) || 'Project'), board: JSON.parse(boardText(b)) })
+  const b = paste(full({ nodes: [], edges: [] }), clip, {}), { name } = await api('POST', 'files', { name: freeName(fileName(n.data.label) || 'Project'), board: JSON.parse(boardText(b)) })
   await openApart([name]); say(`${n.data.label} now has a board of its own, called ${name}. This one stays as it was.`)
 }
 
@@ -191,7 +191,7 @@ function Files({ ask }: { ask(title: string, value: string, go: (v: string) => P
   const free = freeName, [folders, setFolders] = useState<{ folder: string; boards: string[] }[]>([]), mine = folders.filter((f) => f.boards.some((b) => b.toLowerCase() === D.name?.toLowerCase())), shows = together()
   const readFolders = () => api('GET', 'folders').then((r) => setFolders(r.folders))
   const unpair = (f: { folder: string; boards: string[] }) => api('PUT', 'folders', { folder: f.folder, boards: f.boards.filter((b) => b.toLowerCase() !== D.name?.toLowerCase()) }).then(readFolders).catch(oops)
-  const save = () => { const u = URL.createObjectURL(new Blob([boardText(useBoard.getState())], { type: 'application/json' })); download(u, `${D.name}.board.json`); setTimeout(() => URL.revokeObjectURL(u), 5000) }
+  const save = () => { const u = URL.createObjectURL(new Blob([fileText(full(useBoard.getState()))], { type: 'application/json' })); download(u, `${D.name}.board.json`); setTimeout(() => URL.revokeObjectURL(u), 5000) }
   return (
     <details className="menu" ref={box} onToggle={(e) => { if (e.currentTarget.open) void Promise.all([D.refresh(), readFolders()]).catch(oops) }}>
       <summary data-do="files">{D.name ?? 'Boards'}</summary>
@@ -221,7 +221,7 @@ function Files({ ask }: { ask(title: string, value: string, go: (v: string) => P
         <button data-do="check-updates" onClick={() => run(() => look(true))}>Check for updates{version && <small> Version {version}</small>}</button>
         <p>Files stay on this computer:<br /><code>{D.folder}</code></p>
         <input ref={pick} hidden type="file" accept=".json" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) run(async () => {
-          const raw = JSON.parse(await file.text().then((t) => t || '{}')), b = parseBoard(JSON.stringify(raw.board ?? raw))
+          const b = parseFile(await file.text().then((t) => t || '{}'))
           await D.make(free(file.name.replace(/(\.board)?\.json$/i, '').replace(/[^\p{L}\p{N} ._()&+-]/gu, ' ').trim() || 'Imported'), b); await fit()
         }) }} />
       </div>
@@ -304,7 +304,7 @@ async function letGoOutside(lead: string[], all: string[], copy: boolean, boxes:
       if (ids.length) announce(at.window, ids, `${copy ? 'Copied' : 'Moved'} ${what(ids)} here${from ? ` from ${from}` : ''}`)
       useBoard.getState().select(copy ? lead : [])
     } else {
-      const text = clipOf({ nodes: S.nodes, edges: S.edges }, all, !boxes && S.plain ? (S.tools || !copy ? 'tools' : 'only') : undefined)
+      const text = clipOf(full(S), all, !boxes && S.plain ? (S.tools || !copy ? 'tools' : 'only') : undefined)
       if (!text) return
       const name = what(lead)
       if (!(await hand(at.window, text.text, at.to, at.after))) return S.say('The other window did not take it, so nothing changed here.')

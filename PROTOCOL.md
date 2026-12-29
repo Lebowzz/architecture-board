@@ -20,6 +20,16 @@ Claude --stdio--> mcp/index.mjs --WebSocket--> server/index.mjs --WebSocket--> t
 
 - Updates: `GET /api/update` says whether `main` on GitHub is newer (`/api/update/now` skips the 10-minute memory). `POST /api/update` installs it and starts the server again on the same port. On connecting, each window gets `{ "event": "hello", "build" }`, and loads again when the build has changed.
 
+## Board files
+
+A board is `{ nodes, edges, decisions?, uses? }`. In the app that whole is the type `Full` in `src/store.ts`; whatever saves, undoes, copies or compares a whole board uses it.
+
+- `decisions`: a list. Each has `id`, `on?` (id of a component, area or project), `was?` (its name, once it is gone), `status?` (`true`: this says why the component has its status), `question?`, `choices` (`{ id, text, yes?, no?, project? }`), `picked?` and `suggested?` (ids of a choice), `date?` (`2026-09-14`), and for later: `turned?` (`right`, `partly`, `wrong`), `learned?`, `look_back?` (a date), `before?` (`{ answer, why?, date?, until?, turned?, learned? }`). See `src/decisions.ts`.
+- `uses`: how many a month, by name, such as `{ "orders": 3000 }`.
+- A file is `{ app, format: 1, rev, board }`. With decisions or uses it is `{ app, format: 2, rev, content }`, and the same for versions and exported copies. An app refuses a file with a higher `format` than it knows, and leaves it as it is. Version 1.12.2 and older do not look at `format`. They find no `board` in a format 2 file, say "This is not an architecture board" and do not touch it. Raise `FORMAT` in `server/files.mjs` and `src/store.ts` when an older app would lose something.
+- A board saved without the key `decisions` or `uses` keeps the ones it has. Send `[]` or `{}` to empty them.
+- Notes of the kinds `question` and `decision` in older boards are read as decisions, whole. The file changes only with the next edit.
+
 ## Controller socket
 
 `ws://127.0.0.1:<port>/ws?role=controller&token=<token>&name=Claude`
