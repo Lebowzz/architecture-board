@@ -69,5 +69,11 @@ function Ask({ project, node }: { project: string; node?: string }) {
     </dialog>
   )
 }
+/** Brings moved components back without asking more. When no kept state has them in that project, the dialog opens instead. */
+export async function bringBack(project: string, ids: string[], copies: boolean) {
+  const c = (await choices(project)).find((x) => ids.every((id) => x.diff.missing.some((m) => m.node.id === id)))
+  if (!c) return usePutBack.setState({ ask: { project, node: ids[0] } })
+  await useDisk.getState().putBack(project, c.board, { scope: 'missing', copies, only: ids })
+}
 /** The project a component says it came from, if that is still on the board. */
 export const cameFrom = (nodes: BNode[], n?: BNode) => (n?.data.from ? nodes.find((m) => m.type === 'project' && m.data.label === n.data.from && m.id !== projectOf(nodes, n.id)?.id) : undefined)

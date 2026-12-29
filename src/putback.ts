@@ -16,6 +16,8 @@ export type PutBack = {
   scope: 'missing' | 'all'
   /** The other project keeps its own copy of what moved there, or loses it */
   copies: boolean
+  /** Bring back only these, and nothing else that is missing */
+  only?: string[]
 }
 
 const plain = (v: unknown): unknown => (Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined && x !== '' && x !== false).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, plain(x)])) : v)
@@ -31,9 +33,9 @@ export function compare(now: Board, old: Board, id: string): Difference | undefi
   return { missing, extra, changed }
 }
 
-export function putBack(now: Board, old: Board, id: string, { scope, copies }: PutBack): Board & { ids: string[] } {
+export function putBack(now: Board, old: Board, id: string, { scope, copies, only }: PutBack): Board & { ids: string[] } {
   const was = withInside(old.nodes, [id]), is = withInside(now.nodes, [id]), then = new Map(old.nodes.map((n) => [n.id, n])), here = new Set(now.nodes.map((n) => n.id))
-  const back = old.nodes.filter((n) => was.has(n.id) && !is.has(n.id)), away = back.filter((n) => here.has(n.id))
+  const back = old.nodes.filter((n) => was.has(n.id) && !is.has(n.id) && (!only || only.includes(n.id))), away = back.filter((n) => here.has(n.id))
   let { nodes, edges } = now
   // What moved away either leaves the other project again, or stays there as something of its own.
   const leaves = new Set(copies ? [] : away.filter((n) => [...withInside(now.nodes, [n.id])].every((x) => was.has(x))).map((n) => n.id)), own = new Map(away.filter((n) => !leaves.has(n.id)).map((n) => [n.id, uid()]))

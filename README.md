@@ -194,7 +194,9 @@ Right-click a component, a connection, a project or the empty board to see what 
 | Select several | Hold Shift (or Ctrl) and click them, or hold Shift and drag a box around them. Ctrl+A selects all, Esc none |
 | Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V. In Boxes it lands at the pointer. In Flow it goes into the project you clicked, or else the one under the pointer. It also works between boards and windows |
 | Duplicate, remove | Ctrl+D, Delete |
-| Put one project back to how it was | Right-click the project and choose **Put it back to how it was…**. Pick an older state. If parts moved to another project, that project keeps its own copy, or gives them back. The rest of the board stays |
+| Put one project back to how it was | Right-click anywhere in the project and choose **Put … back to how it was…**. Pick an older state. If parts moved to another project, that project keeps its own copy, or gives them back. The rest of the board stays |
+| Bring one moved component back | Right-click it and choose **Bring back to …**, and whether a copy stays |
+| Copy or move to another project | Drag it there, or right-click it and pick the project under **Copy to** or **Move to** |
 | Undo, redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
 | Move a little | Arrow keys in Boxes, with Shift for bigger steps |
 

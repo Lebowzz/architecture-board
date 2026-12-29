@@ -1,10 +1,11 @@
 // The right-click menu, and choosing a second component for it: to connect to, or to take the place of.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
+import { following } from './carry'
 import { graph, levelOf, opened } from './flow'
 import { joins } from './gap'
 import { stage } from './control'
-import { cameFrom, usePutBack } from './putbackdialog'
+import { bringBack, cameFrom, usePutBack } from './putbackdialog'
 import { inOrder, projectOf, statuses, levels, useBoard, type BNode } from './store'
 
 export type Spot = { x: number; y: number; node?: string; edge?: string }
@@ -24,6 +25,19 @@ export function removeSeen(ids: string[], edges: string[], join = false) {
   const B = useBoard.getState(), areas = B.view === 'flow' && !B.plain ? ids.filter((id) => B.nodes.some((n) => n.id === id && n.type === 'area')) : []
   B.remove(ids.filter((id) => !areas.includes(id)), [...edges, ...B.edges.filter((e) => areas.includes(e.source) || areas.includes(e.target)).map((e) => e.id)], join)
 }
+/** How many components come after these, when all of them can be taken along with what follows. */
+export function laterThan(ids: string[]) {
+  const seen = graph(useBoard.getState())
+  return ids.every((id) => seen.nodes.some((m) => m.id === id && m.type === 'part')) ? following(seen, ids).size - ids.length : undefined
+}
+/** Copies or moves things to another project, the way the bar at the top is set. */
+export function give(ids: string[], to: string, copy: boolean) {
+  const B = useBoard.getState(), later = laterThan(ids)
+  if (later === undefined) B.send(ids, to, copy)
+  else B.carry({ ids, to, copy, follow: B.follow && later > 0, plain: B.plain && B.view === 'flow' ? (B.tools ? 'tools' : 'only') : undefined })
+}
+/** The project whose empty space is at a point. */
+export const projectAt = (x: number, y: number) => [...document.querySelectorAll('.react-flow__node-project')].find((e) => { const r = e.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom })?.getAttribute('data-id') ?? undefined
 const idAt = (x: number, y: number) => document.elementsFromPoint(x, y).map((e) => e.closest('.react-flow__node')).filter((e) => !!e).map((e) => e!.getAttribute('data-id')!)
 /** The component under a point, or else the area whose name is there. */
 export const targetAt = (x: number, y: number) => {
@@ -67,7 +81,7 @@ export function Picking() {
   </>
 }
 
-type Do = { zoomTo(n: BNode): void; fit(): void; ownBoard(n: BNode): void; paste?: () => void }
+type Do = { oops(e: unknown): void; zoomTo(n: BNode): void; fit(): void; ownBoard(n: BNode): void; paste?: () => void }
 const icons = { link: 'M7 13l6-6M8 5l2-2a4 4 0 0 1 7 6l-3 2M12 15l-2 2a4 4 0 0 1-7-6l3-2', swap: 'M3 7h12l-3-3M17 13H5l3 3', open: 'M4 5h12M4 10h12M4 15h7', copy: 'M7 7h10v10H7zM13 7V3H3v10h4', cut: 'M5 4l10 10M15 4L5 14M3.500 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12.500 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0', twice: 'M3 3h9v9H3zM8 17h9V8', gone: 'M4 6h12M8 6V3h4v3M6 6l1 11h6l1-11', join: 'M2 10h5M13 10h5M9 7l3 3-3 3', turn: 'M4 8h11l-3-3M16 12H5l3 3', line: 'M3 10h3M8.500 10h3M14 10h3', fit: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4', undo: 'M7 5L3 9l4 4M3 9h9a4 4 0 0 1 0 8h-2', redo: 'M13 5l4 4-4 4M17 9H8a4 4 0 0 0 0 8h2', first: 'M10 16V4M5 9l5-5 5 5', last: 'M10 4v12M5 11l5 5 5-5', board: 'M2 4h16v12H2zM10 4v12', paste: 'M5 4h10v14H5zM8 2h4v4H8z', all: 'M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z' }
 
 export function Menu(go: Do) {
@@ -91,13 +105,16 @@ export function Menu(go: Do) {
   const chips = (title: string, list: readonly { id: string; name: string }[], now: string | undefined, set: (id?: string) => void) => <div className="menuchips" role="group" aria-label={title}>{list.map((x) => <button key={x.id} role="menuitemradio" tabIndex={-1} aria-checked={now === x.id} className={`s-${x.id}`} onClick={() => { close(); set(now === x.id ? undefined : x.id) }}>{x.name}</button>)}</div>
   const copy = (what: 'copy' | 'cut') => { if (!B.nodes.some((m) => m.selected && m.id === ids[0])) B.select(ids); (document.activeElement as HTMLElement | null)?.blur(); setTimeout(() => document.execCommand(what)) }
   const rows: ReactNode[] = [], line = () => rows.push(<hr key={`line-${rows.length}`} />)
+  const back = (id: string) => item('undo', `Put ${B.nodes.find((m) => m.id === id)!.data.label} back to how it was…`, () => usePutBack.setState({ ask: { project: id } }))
+  const others = inOrder(B.nodes).filter((m) => !ids.every((id) => projectOf(B.nodes, id)?.id === m.id))
+  const send = (text: string, isCopy: boolean) => <div key={text} className="menuchips" role="group" aria-label={text}><small>{text}</small>{others.map((o) => <button key={o.id} role="menuitem" tabIndex={-1} aria-label={`${text} ${o.data.label}`} onClick={() => { close(); give(ids, o.id, isCopy) }}><i style={{ background: o.data.color }} />{o.data.label}</button>)}<button role="menuitem" tabIndex={-1} aria-label={`${text} a new project`} onClick={() => { close(); give(ids, B.addProject(), isCopy) }}>New project</button></div>
   let title: string
   if (raw?.type === 'project') {
     const row = inOrder(B.nodes).map((m) => m.id), i = row.indexOf(raw.id); title = raw.data.label
-    rows.push(item('fit', 'Zoom to this project', () => go.zoomTo(stageNode(raw.id) ?? raw)))
+    rows.push(item('fit', 'Zoom to this project', () => go.zoomTo(stageNode(raw.id) ?? raw)), item('all', 'Show everything', go.fit))
     if (edit) {
       if (B.view === 'flow' && row.length > 1) rows.push(item('first', B.across ? 'Move left' : 'Move up', () => B.reorder(raw.id, row[i - 1]), { off: !i }), item('last', B.across ? 'Move right' : 'Move down', () => B.reorder(raw.id, row[i + 2]), { off: i === row.length - 1 }))
-      line(); rows.push(item('open', 'New project from its structure', () => { B.begin(raw.id, true); go.fit() }), item('twice', 'New project from all of it', () => { B.begin(raw.id, false); go.fit() }), item('undo', 'Put it back to how it was…', () => usePutBack.setState({ ask: { project: raw.id } })))
+      line(); rows.push(item('open', 'New project from its structure', () => { B.begin(raw.id, true); go.fit() }), item('twice', 'New project from all of it', () => { B.begin(raw.id, false); go.fit() }), back(raw.id))
       if (row.length > 1) rows.push(item('board', 'Copy to a board of its own', () => go.ownBoard(raw)))
       if (go.paste) rows.push(item('paste', 'Paste here', () => { B.select([raw.id]); go.paste!() }, { key: 'Ctrl+V' }))
       line(); rows.push(item('gone', 'Remove the project', () => B.remove([raw.id], []), { danger: true }))
@@ -114,8 +131,14 @@ export function Menu(go: Do) {
     if (edit) {
       if (!plain) rows.push(item('cut', 'Cut', () => copy('cut'), { key: 'Ctrl+X' }), item('twice', 'Duplicate', () => B.duplicate(ids), { key: 'Ctrl+D' }))
       if (one && part) { line(); rows.push(<div key="marks">{chips('Decision', statuses, raw!.data.status, (id) => B.patch(n.id, { status: id as never }))}{chips('Importance', levels, levelOf(raw!.data), (id) => { if (id) B.patch(n.id, { level: id as never }) })}</div>) }
-      const home = one && part ? cameFrom(B.nodes, raw) : undefined
-      if (home) { line(); rows.push(item('undo', `Bring it back to ${home.data.label}…`, () => usePutBack.setState({ ask: { project: home.id, node: n.id } }))) }
+      line(); const follow = B.follow && !!laterThan(ids), what = follow ? ' with what follows' : ''
+      rows.push(send(`Copy${what} to`, true), send(`Move${what} to`, false)); line()
+      const picked = ids.map((id) => B.nodes.find((m) => m.id === id)!), homes = new Set(picked.map((m) => (m.type === 'part' ? cameFrom(B.nodes, m)?.id : undefined))), home = homes.size === 1 ? [...homes][0] : undefined, from = new Set(ids.map((id) => projectOf(B.nodes, id)?.id))
+      if (home) {
+        const name = B.nodes.find((m) => m.id === home)!.data.label
+        rows.push(item('undo', `Bring back to ${name}, keep a copy here`, () => void bringBack(home, ids, true).catch(go.oops)), item('undo', `Bring back to ${name}, remove from here`, () => void bringBack(home, ids, false).catch(go.oops)))
+      }
+      if (from.size === 1 && [...from][0]) rows.push(back([...from][0]!))
       if (!plain) {
         line(); const gap = one && part ? joins(B, n.id).length : 0
         if (gap) rows.push(item('join', 'Remove, and join what is around it', () => removeSeen(ids, [], true)))

@@ -14,7 +14,7 @@ import { following } from './carry'
 import { CLIP, clipOf, paste, readClip } from './clip'
 import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
-import { Menu, Picking, cancelPick, link, removeSeen, targetAt, useMenu } from './menu'
+import { Menu, Picking, cancelPick, link, removeSeen, targetAt, useMenu, give, laterThan, projectAt } from './menu'
 import { LibraryPicker } from './librarypicker'
 import { PutBackDialog, cameFrom, usePutBack } from './putbackdialog'
 import { Tours, showTours } from './practice/list'
@@ -75,7 +75,7 @@ function Library({ pick }: { pick(): void }) {
 // ---- Right: details of what is selected
 function Details() {
   const nodes = useBoard((s) => s.nodes), edges = useBoard((s) => s.edges), openId = useBoard((s) => s.open), stepId = useBoard((s) => s.step), S = useBoard.getState()
-  const plain = useBoard((s) => s.plain && s.view === 'flow'), follow = useBoard((s) => s.follow), tools = useBoard((s) => s.tools)
+  const plain = useBoard((s) => s.plain && s.view === 'flow'), follow = useBoard((s) => s.follow)
   const across = useBoard((s) => s.across), flowing = useBoard((s) => s.view === 'flow')
   const picked = nodes.filter((n) => n.selected), n = picked.length === 1 ? picked[0] : undefined, link = edges.find((e) => e.selected)
   const name = (id: string) => nodes.find((m) => m.id === id)?.data.label
@@ -98,8 +98,7 @@ function Details() {
   )
   if (!picked.length) return null
   const home = new Set(picked.map((p) => projectOf(nodes, p.id)?.id)), others = nodes.filter((m) => m.type === 'project' && !(home.size === 1 && home.has(m.id)))
-  const seen = graph(useBoard.getState()), whole = picked.every((p) => seen.nodes.some((m) => m.id === p.id && m.type === 'part')), later = whole ? following(seen, picked.map((p) => p.id)).size - picked.length : 0
-  const give = (to: string, copy: boolean) => { if (whole) S.carry({ ids, to, copy, follow: follow && later > 0, plain: plain ? (tools ? 'tools' : 'only') : undefined }); else S.send(ids, to, copy) }
+  const seen = graph(useBoard.getState()), later = laterThan(picked.map((p) => p.id)) ?? 0
   const ids = picked.map((p) => p.id), movable = picked.every((p) => p.type !== 'project')
   const row = inOrder(nodes).map((m) => m.id), place = n ? row.indexOf(n.id) : -1
   const box = n && nodes.find((m) => m.id === n.parentId), inside = n?.type === 'area' ? nodes.filter((m) => m.type === 'part' && withInside(nodes, [n.id]).has(m.id)) : []
@@ -135,7 +134,7 @@ function Details() {
       {n?.type === 'project' && row.length > 1 && <><h3>Work on it apart</h3><button data-do="own-board" onClick={() => void ownBoard(n).catch(oops)}>Copy to a board of its own</button></>}
       {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
       {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
-      <div className="send"><span>A new project</span><button onClick={() => { const to = S.addProject(); give(to, false) }}>Move</button><button onClick={() => { const to = S.addProject(); give(to, true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(o.id, false)}>Move</button><button onClick={() => give(o.id, true)}>Copy</button></div>)}</>}
+      <div className="send"><span>A new project</span><button onClick={() => { give(ids, S.addProject(), false) }}>Move</button><button onClick={() => { give(ids, S.addProject(), true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(ids, o.id, false)}>Move</button><button onClick={() => give(ids, o.id, true)}>Copy</button></div>)}</>}
       <div className="row">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" data-do="remove" onClick={() => removeSeen(ids, [])}>Remove</button></div>
     </aside>
   )
@@ -472,7 +471,7 @@ export function App() {
               else if (!n.data.near) S.setOpen()
             }}
             onConnect={(c) => link(c.source, c.target)}
-            onNodeContextMenu={(e, n) => menu(e, { node: n.id })} onEdgeContextMenu={(e, x) => menu(e, { edge: x.id })} onPaneContextMenu={(e) => menu(e, {})} onSelectionContextMenu={(e, all) => menu(e, { node: all[0]?.id })}
+            onNodeContextMenu={(e, n) => menu(e, { node: n.id })} onEdgeContextMenu={(e, x) => menu(e, { edge: x.id })} onPaneContextMenu={(e) => menu(e, { node: projectAt(e.clientX, e.clientY) })} onSelectionContextMenu={(e, all) => menu(e, { node: all[0]?.id })}
             onConnectEnd={(e, c) => {
               // Dropping anywhere on a component counts, not only on its small dots.
               if (c.isValid || !c.fromNode) return
@@ -508,7 +507,7 @@ export function App() {
       <Held />
       <Picking />
       <PutBackDialog />
-      <Menu zoomTo={zoomTo} fit={() => void fit()} ownBoard={(n) => void ownBoard(n).catch(oops)} paste={copied ? () => pasteText(copied) : undefined} />
+      <Menu oops={oops} zoomTo={zoomTo} fit={() => void fit()} ownBoard={(n) => void ownBoard(n).catch(oops)} paste={copied ? () => pasteText(copied) : undefined} />
       <ClaudeCursor />
     </div>
   )

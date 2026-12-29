@@ -457,7 +457,8 @@ export const useBoard = create<State>((set, get) => {
       const next = putBack(now(), old, id, o)
       remember()
       set({ nodes: next.nodes, edges: next.edges, open: undefined, step: undefined, spot: undefined })
-      get().say(`${next.nodes.find((n) => n.id === id)!.data.label} is back to how it was${o.scope === 'missing' ? ', with your later changes' : ''}`, true)
+      const name = next.nodes.find((n) => n.id === id)!.data.label, one = o.only?.length === 1 ? next.nodes.find((n) => n.id === o.only![0])?.data.label : undefined
+      get().say(o.only ? `${one ?? `${o.only.length} components`} ${one ? 'is' : 'are'} back in ${name}${o.copies ? `, and ${one ? 'a copy stays' : 'copies stay'} where ${one ? 'it was' : 'they were'}` : ''}` : `${name} is back to how it was${o.scope === 'missing' ? ', with your later changes' : ''}`, true)
     },
     selectEdge: (id) => set((s) => ({ nodes: only(s.nodes, new Set()), edges: s.edges.map((e) => (!!e.selected === (e.id === id) ? e : { ...e, selected: e.id === id })) })),
     takePlace: (id, old) => {
