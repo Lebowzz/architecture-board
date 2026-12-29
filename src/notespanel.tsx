@@ -30,7 +30,7 @@ export function NotesEditor({ n }: { n?: BNode }) {
         <div className="notekinds" role="group" aria-label="What to add">{pinKinds.filter((k) => n || !isNote(k.id)).map((k) => <button type="button" key={k.id} data-note={k.id} className={`n-${k.id}`} aria-pressed={kind === k.id} onClick={() => setKind(k.id)}><PinIcon kind={k.id} />{k.name}</button>)}</div>
         {full ? <p className="hintline">Four notes is the most, so they stay easy to read.</p> : <div className="noteadd">
           <input id="new-note" aria-label={`New ${pinKinds.find((k) => k.id === kind)!.name.toLowerCase()}`} placeholder={hints[kind]} maxLength={max} value={text} onChange={(e) => setText(e.target.value)} />
-          {kind === 'decision' && <input id="new-why" aria-label="Why" placeholder="Why? You can leave it empty" maxLength={REASON} value={why} onChange={(e) => setWhy(e.target.value)} />}
+          {kind === 'decision' && <input id="new-why" aria-label="Why" placeholder="Why? (optional)" maxLength={REASON} value={why} onChange={(e) => setWhy(e.target.value)} />}
           <button className="solid" data-do="add-note" disabled={!text.trim() || long}>Add</button>{long && <p className="hintline" role="status">Keep it to {max} characters.</p>}</div>}
       </form>
     </fieldset>

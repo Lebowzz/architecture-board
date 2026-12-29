@@ -150,13 +150,15 @@ Some components have steps inside. In Flow, click one that says how many steps i
 
 Right-click a component, a connection, a project or the empty board to see what you can do with it.
 
-![The menu of the Stock component, with Connect to, Add a note, Take the place of, Copy, Cut, Duplicate, a decision, an importance, and Remove.](docs/images/menu.png)
+![The menu of the Stock component, with Connect to, Add a decision or note, Take the place of, Copy, Cut, Duplicate, what happens to it, an importance, and Remove.](docs/images/menu.png)
 
-### Notes at a glance
+### Decisions and notes at a glance
 
-Put a cost, a decision, a risk or a question right on what it is about, in a few words. **Notes** at the top lists all of them. Ask Claude to note something, and it writes it there for you.
+Write down what you decided and why, right on what it is about. The board shows the answer, with the reason in grey under it. What is still open comes first. Costs, risks and other short notes stand there too. **Decisions and notes** at the top lists all of them.
 
-![The Notes panel lists the costs, decisions and questions of the board. The same notes stand beside the project's name and under the components.](docs/images/notes.png)
+Claude can write decisions down for you. It only suggests an answer, until you say which one you choose.
+
+![The panel Decisions and notes lists what is still open and what is decided. The same answers stand beside the project's name and under the components.](docs/images/notes.png)
 
 ### Everything you can do
 
@@ -171,8 +173,13 @@ Put a cost, a decision, a risk or a question right on what it is about, in a few
 | Remove a component in the middle | Delete keeps the rest in order. Right-click and choose **Remove, and join what is around it** to connect the two sides as well |
 | Edit, mark as Keep, Rework, Drop or New | Click it and use the panel on the right |
 | Make main software stand out | Click the component and choose Main, Normal or Supporting. In Flow, main ones are bigger, and supporting ones move below |
-| Note a cost, a decision, a risk or a question | Click a component or a project, choose the kind under **Notes**, and type a few words. It stays in sight on the board: under a component in Flow, beside a project's name, and as small signs in Boxes. Notes are one short line, at most four on one thing |
-| See all notes together | Choose **Notes** at the top. Pick a kind, such as Costs, and click a note to go to what it is about |
+| Write down a decision | Click a component or a project, choose **Decision** under **Decisions and notes**, and type the answer (up to 40 characters) and why (up to 60). For the whole board, choose **Decisions and notes** at the top with nothing selected |
+| Ask something first, and decide later | Choose **Question** instead. Click the question to add up to five choices, with a few words why yes and why not, and then **Choose this** |
+| Say why something is Keep, Rework, Drop or New | Click the component, mark it, and fill in **Why?** under the marks |
+| Note a cost or a risk | Click a component or a project, choose the kind under **Decisions and notes**, and type a few words. At most four on one thing |
+| See what is open and what is decided | Choose **Decisions and notes** at the top. Click a name to go there, or a decision to open it. A decision about something you removed stays in the list |
+| See more than four lines | The board shows at most four lines under one thing, open questions first, and then how many more there are. Click it to see them all |
+| Turn a loose Branch card into a decision | Right-click it and choose **Turn into a decision**. A Branch is for a choice the software makes while it runs |
 | Mark a design pattern, such as Adapter | Click the component and choose it under **Pattern** |
 | Start from a popular library | Choose **Start from a library** on the left. LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK and Microsoft Agent Framework are ready, with what runs in which resource and what is inside |
 
