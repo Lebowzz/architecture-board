@@ -8,3 +8,6 @@ tests/shots
 .versions
 .trash
 .server.json
+
+# The built Windows installer. It belongs to a GitHub release, not in the code.
+release

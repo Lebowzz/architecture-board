@@ -1,6 +1,11 @@
+<p align="center"><img src="installer/icon.png" width="96" alt=""></p>
+
 # Architecture board
 
 Architecture board is a drawing app for how software fits together. You drag components such as apps, databases and AI models onto a board, connect them, and see what depends on what.
+
+<p align="center"><a href="https://github.com/Lebowzz/architecture-board/releases/latest/download/Architecture-board-Setup.exe"><img src="docs/download.svg" width="380" alt="Download Architecture-board-Setup.exe for Windows"></a></p>
+<p align="center"><sub>Windows 10 or 11 · <a href="#macos-and-linux">macOS and Linux</a> · <a href="#install">Install steps</a> · <a href="https://github.com/Lebowzz/architecture-board/releases">All versions</a></sub></p>
 
 ![A board with two projects, Shop today and Shop next, each reading from left to right. The Orders component is selected: everything it depends on, and everything that depends on it, stays bright.](docs/images/flow.png)
 
@@ -23,22 +28,24 @@ It is free, and you do not need a GitHub account.
 
 ### Windows
 
-1. **[Download the ZIP file](https://github.com/Lebowzz/architecture-board/archive/refs/heads/main.zip)**.
-2. Right-click the downloaded file, choose **Extract All**, and open the new folder until you see a file called **Install**.
-3. Double-click **Install** and answer the questions. Windows may ask whether you trust it, because the file is not signed.
+1. **[Download Architecture-board-Setup.exe](https://github.com/Lebowzz/architecture-board/releases/latest/download/Architecture-board-Setup.exe)**.
+2. Double-click it and answer the questions. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** ([why?](#why-windows-warns-you)).
+3. Press the Windows key, type **Architecture board** and press Enter.
 
-You can delete the ZIP file and its folder afterwards.
+That one file is all you need. The folders above are the source code.
 
 The installer needs no administrator rights for the app itself. It checks for [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 22 or newer. If one is missing, it tells you, and offers to get it with winget, the installer that comes with Windows. It then puts the app in the Start menu, and asks before it adds a desktop shortcut or connects Claude Code.
 
-**To open the app,** press the Windows key, type **Architecture board** and press Enter.
-
 **To keep it on the taskbar,** search for it in Start, right-click it and choose **Pin to taskbar**. Pin it from Start, not from the open window: a pin made from the window only works while the app is already running.
+
+#### Why Windows warns you
+
+The installer is not signed yet, so Windows does not recognise it. If you would rather not trust a downloaded program, use the two lines below: they run the same installer from the source code. You can read it first in [install.ps1](installer/install.ps1). Each [release](https://github.com/Lebowzz/architecture-board/releases) also lists the file's SHA-256.
 
 <details>
 <summary>Install by pasting two lines instead</summary>
 
-If you already have Git and Node.js, or if Windows does not let you open the downloaded file, open PowerShell and paste:
+You need Git and Node.js for this. Open PowerShell and paste:
 
 ```powershell
 git clone https://github.com/Lebowzz/architecture-board.git "$env:LOCALAPPDATA\Programs\architecture-board"
@@ -63,7 +70,7 @@ The script adds the app to your apps menu, and asks before it connects Claude Co
 
 ### Repair or remove
 
-- **Repair:** run the installer again. It repairs the copy you have.
+- **Repair:** run the installer again (on Windows, `Architecture-board-Setup.exe`). It repairs the copy you have.
 - **Remove on Windows:** search for **Uninstall Architecture board** in Start. It removes the app and its shortcuts, and asks before it removes the connection with Claude Code.
 - **Remove on macOS and Linux:** run `sh ~/architecture-board/installer/install.sh --uninstall`.
 
@@ -279,7 +286,7 @@ npm run start:test
 - `server/`: the local server, which keeps the files. It only listens on this computer.
 - `mcp/`: the MCP server. [PROTOCOL.md](PROTOCOL.md) describes how the three talk.
 - `src/practice/`: the guided tours. Practice runs in a frame of its own over the app. `boundary.ts` answers its requests from memory, keeps its settings in memory and keeps Claude out. To add a tour, add its steps to `tours.ts`; `tests/tours.test.mjs` then walks it when you add its name to `TOURS`.
-- `installer/`: the installers, and the icon. `Install.cmd` and `Uninstall.cmd` start the one for Windows.
+- `installer/`: the installers, and the icon. `Install.cmd` and `Uninstall.cmd` start the one for Windows from a clone. `make-setup.ps1` builds `release\Architecture-board-Setup.exe`. Add that file to every GitHub release: the download button takes it from the newest one. It always installs what is on `main`.
 - `docs/`: the pictures on this page. `node docs/make-screenshots.mjs` takes them again.
 - `npm test` builds the app and tests it in a real browser, and tests the installer, all in temporary folders. It takes a few minutes.
 

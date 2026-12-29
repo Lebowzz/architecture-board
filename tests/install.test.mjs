@@ -62,6 +62,9 @@ try {
   await writeFile(dir('tools', 'winget-stand-in.cmd'), '@echo %*>>"%~dp0winget.log"\r\n')
   await writeFile(dir('tools', 'node.cmd'), '@echo v18.19.0\r\n')
 
+  // The one file people download.
+  const setup = dir('Architecture-board-Setup.exe'); execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir('dev'), 'installer/make-setup.ps1'), '-Out', setup], { windowsHide: true }); assert.ok(existsSync(setup))
+
   let r = await run(install, ['y'], { find: system }); assert.equal(r.code, 1); assert.match(r.text, /Git is needed/); assert.match(r.text, /https:\/\/git-scm\.com/); assert.equal(await log('winget.log'), '', 'no consent, no install')
   const gitDir = path.dirname(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).split(/\r?\n/)[0])
   r = await run(install, ['y', 'n'], { find: `${dir('tools')};${gitDir};${system}` }); assert.equal(r.code, 1); assert.match(r.text, /Node\.js 22 or newer is needed/); assert.match(r.text, /https:\/\/nodejs\.org/); assert.equal(await log('winget.log'), '')
@@ -69,17 +72,17 @@ try {
   r = await run(install, ['y', 'y'], { find: system, source: dir('nowhere.git') }); assert.equal((await log('winget.log')).trim(), 'install --id Git.Git --exact --source winget'); assert.equal(r.code, 1); assert.match(r.text, /not ready yet|could not be downloaded/); assert.ok(!existsSync(app))
   step('says what is missing, and gets it only after a yes')
 
-  r = await run(install, ['n']); assert.equal(r.code, 0); assert.ok(!existsSync(app))
+  r = await run(setup, ['n']); assert.equal(r.code, 0); assert.match(r.text, /Nothing was changed/); assert.ok(!existsSync(app))
   r = await run(install, ['y'], { source: dir('nowhere.git') }); assert.equal(r.code, 1); assert.match(r.text, /could not be downloaded/); assert.ok(!existsSync(app) && !existsSync(menu))
   await mkdir(dir('taken')); await writeFile(dir('taken', 'mine.txt'), 'mine'); r = await run(install, ['y'], { to: dir('taken') }); assert.equal(r.code, 1); assert.deepEqual(await readdir(dir('taken')), ['mine.txt'])
   r = await run(install, ['y'], { to: dir('this & that') }); assert.equal(r.code, 1); assert.match(r.text, /npm cannot work/); assert.ok(!existsSync(dir('this & that')))
   step('stops cleanly: declined, no access, or a folder that cannot be used')
 
-  r = await run(install, ['y', 'n', 'n', 'n']); assert.equal(r.code, 0, r.text); assert.ok(existsSync(path.join(app, 'dist/index.html')))
+  r = await run(setup, ['y', 'n', 'n', 'n']); assert.equal(r.code, 0, r.text); assert.ok(!(await readdir(dir('temp'))).some((f) => f.startsWith('architecture-board-setup')), 'leaves nothing behind'); assert.ok(existsSync(path.join(app, 'dist/index.html')))
   assert.equal(git(app, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main'); assert.equal(git(app, 'status', '--porcelain'), ''); assert.ok(!existsSync(desktop)); assert.ok(!(await log('claude.log')).includes('"add"'))
   const s = shortcut(lnk); assert.match(s.target, /conhost\.exe$/i); assert.ok(s.args.includes(path.join(app, 'server\\start.mjs')), s.args); assert.equal(s.icon, path.join(app, 'installer\\icon.ico')); assert.match(s.id, /^(MSEdge|Chrome)\.127\.0\.0\.1_\/$/)
   assert.equal(shortcut(gone).target, path.join(app, 'Uninstall.cmd'))
-  step('installs into a path with spaces, and leaves out what was declined')
+  step('Setup.exe installs into a path with spaces, and leaves out what was declined')
 
   await writeFile(lnk, 'broken'); await rm(path.join(app, 'server/files.mjs')); await rm(path.join(app, 'dist'), { recursive: true })
   r = await run(path.join(app, 'Install.cmd'), ['y', 'y', 'y', 'n']); assert.equal(r.code, 0, r.text); assert.match(r.text, /Repair/)
