@@ -54,6 +54,14 @@ try {
   await page.locator('.part', { hasText: 'Typed just before' }).waitFor()
   step('updates, starts again, and both windows load the new version with the last change kept')
 
+  // A release can change nothing on screen, such as only a text of the server. The windows still have to load again.
+  await release('Only the version', 'package.json', (t) => t.replace('"version": "9.9.9"', '"version": "9.9.10"'))
+  for (const p of [page, other]) await p.evaluate(() => { window.old = true })
+  await look(); await page.locator('.updating', { hasText: 'Only the version' }).waitFor(); await page.getByRole('button', { name: 'Update now' }).click()
+  for (const p of [page, other]) { await p.waitForFunction(() => !window.old, undefined, { timeout: 60_000 }); await p.locator('.part').first().waitFor(); assert.equal(await p.locator('.updating').count(), 0) }
+  assert.equal((await info()).version, '9.9.10'); pid = (await info()).pid
+  step('loads again too when a release changes nothing on screen')
+
   const good = git(dir('app'), 'rev-parse', 'HEAD')
   await release('Broken', 'src/main.tsx', (t) => `${t}\nconst broken: number = 'text'\n`)
   await look(); await page.getByRole('button', { name: 'Update now' }).click(); await page.locator('.updating .bad', { hasText: 'version you had is back' }).waitFor({ timeout: 60_000 })

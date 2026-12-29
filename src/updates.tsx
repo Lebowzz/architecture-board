@@ -29,14 +29,16 @@ async function install() {
     await useDisk.getState().flush()
     // The server starts again after this, and every window then loads the new version by itself.
     await api('POST', 'update', {})
+    restarting = true
   } catch (e) { useUpdates.setState({ working: false, problem: (e as Error).message }) }
 }
 
-let build: string | undefined
+let build: string | undefined, restarting = false
 /** The server says which build it serves. When that changes, this window is out of date, so it saves and loads again. */
 export async function meet(now: string) {
   build ??= now
-  if (build === now) return
+  // The window that asked for the update always loads again.
+  if (build === now && !restarting) return
   try { await useDisk.getState().flush() } catch { setTimeout(() => void meet(now), 3000); return }
   location.reload()
 }

@@ -31,7 +31,8 @@ if (old) {
 if (!existsSync(path.join(dist, 'index.html'))) { console.error('The app is not built yet. Run: npm run build'); process.exit(1) }
 
 /** Changes whenever the app is built again with other content. */
-const buildId = async () => createHash('sha256').update(await fs.readFile(path.join(dist, 'index.html'))).digest('hex').slice(0, 16)
+/** What a window compares to know that it is out of date. The version counts too: an update may change nothing on screen. */
+const buildId = async () => createHash('sha256').update(version).update(await fs.readFile(path.join(dist, 'index.html'))).digest('hex').slice(0, 16)
 const token = randomBytes(24).toString('hex')
 let port = Number(process.env.ARCHBOARD_PORT ?? 4777)
 const tokenOk = (t) => typeof t === 'string' && t.length === token.length && timingSafeEqual(Buffer.from(t), Buffer.from(token))
