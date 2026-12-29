@@ -1,5 +1,6 @@
 // The Services view: everything on the board that does work, what it does and what it touches, as one list.
 // It is worked out from the connections and the steps inside each component. Nothing here is saved.
+import { withLines } from './decisions'
 import { PinIcon } from './pins'
 import { useState } from 'react'
 import { Shape, categories, kindOf } from './kinds'
@@ -53,7 +54,7 @@ export function services(nodes: BNode[], edges: BEdge[]): Place[] {
 }
 
 export function Services() {
-  const board = within({ nodes: useBoard((s) => s.nodes), edges: useBoard((s) => s.edges), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }), [only, setOnly] = useState<number>(), all = services(board.nodes, board.edges)
+  const board = within({ nodes: useBoard((s) => s.nodes), edges: useBoard((s) => s.edges), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }), [only, setOnly] = useState<number>(), decisions = useBoard((s) => s.decisions), all = services(withLines(board.nodes, decisions), board.edges)
   const count = (i?: number) => all.reduce((n, p) => n + p.services.filter((s) => i === undefined || s.sort === i).length, 0)
   const some = all.map((p) => ({ ...p, services: p.services.filter((s) => only === undefined || s.sort === only) })).filter((p) => p.services.length)
   // Without steps and notes nothing says what a service does or gives back, and an empty column only takes room.
@@ -91,7 +92,7 @@ function Row({ s, go, does, gives }: { s: Service; go(n: BNode): void; does: boo
       <th scope="row"><div className="who">
         <span className={`mini c-${kind.cat}`} title={`${kind.name} (${categories.find((c) => c.id === kind.cat)?.name})`}><Shape kind={kind} /></span>
         <div><button onClick={(e) => { e.stopPropagation(); go(s.node) }}>{d.label}</button>{d.detail && <small>{d.detail}</small>}
-          {(d.status || pattern) && <span className="marks">{d.status && <em className={`s-${d.status}`}>{statuses.find((x) => x.id === d.status)!.name}</em>}{pattern && <em className="pat">{pattern.name}</em>}</span>}{!!d.pins?.length && <ul className="rownotes">{d.pins.map((p) => <li key={p.id} className={`n-${p.kind}`}><PinIcon kind={p.kind} />{p.text}</li>)}</ul>}</div>
+          {(d.status || pattern) && <span className="marks">{d.status && <em className={`s-${d.status}`}>{statuses.find((x) => x.id === d.status)!.name}</em>}{pattern && <em className="pat">{pattern.name}</em>}</span>}{!!d.lines?.length && <ul className="rownotes">{d.lines.map((l) => <li key={l.id} className={`n-${l.kind}`} title={l.kind === 'more' ? l.why : undefined}>{l.kind === 'more' ? `${l.text} more` : <><PinIcon kind={l.kind} /><span>{l.text}{l.why && <small>{l.why}</small>}</span></>}</li>)}</ul>}</div>
       </div></th>
       <td>{s.asks.map((a, i) => <Say key={i} {...a} />)}{s.callers.length > 0 && <small className="from-who">From {s.callers.join(', ')}</small>}</td>
       {does && <td>{d.stages?.length ? <><ol>{d.stages.map((g, i) => <li key={i}>{g.name}{g.loop && <small> (repeats)</small>}</li>)}</ol><small className="more">{s.count} steps{s.warns > 0 && <b> {s.warns} to know about</b>}</small></> : <>{d.notes && <p>{d.notes}</p>}{!d.notes && <small title="No steps added yet">–</small>}</>}</td>}

@@ -9,6 +9,8 @@ import { ClaudeCursor, fit, listen, stage, useCursor } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
 import { Notes, NotesEditor } from './notespanel'
+import { DecisionPanel, Field, openDecision, turnInto, turnsInto, useDeciding } from './deciding'
+import { REASON, whyOf } from './decisions'
 import { UpdateButton, UpdateDialog, UpdateNotice, look, useUpdates } from './updates'
 import { graph, levelOf, opened, shown, within } from './flow'
 import { following } from './carry'
@@ -87,7 +89,7 @@ type More = (e: { preventDefault(): void; clientX: number; clientY: number }, wh
 /** Opens the right-click menu from a button, for who does not know it is there. */
 const MoreButton = ({ name, what, more }: { name: string; what: { node?: string; edge?: string }; more: More }) => <button className="icon more" data-do="more" aria-label={`What you can do with ${name}`} aria-haspopup="menu" title="What you can do with it. Right-clicking it shows the same" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); more({ preventDefault() {}, clientX: b.x, clientY: b.bottom + 4 }, what) }}><Icon id="more" /></button>
 function Details({ hide, more }: { hide(ids: string[]): void; more: More }) {
-  const nodes = useBoard((s) => s.nodes), edges = useBoard((s) => s.edges), openId = useBoard((s) => s.open), stepId = useBoard((s) => s.step), S = useBoard.getState()
+  const nodes = useBoard((s) => s.nodes), edges = useBoard((s) => s.edges), decisions = useBoard((s) => s.decisions), openId = useBoard((s) => s.open), stepId = useBoard((s) => s.step), S = useBoard.getState()
   const plain = useBoard((s) => s.plain && s.view === 'flow'), follow = useBoard((s) => s.follow)
   const across = useBoard((s) => s.across), flowing = useBoard((s) => s.view === 'flow')
   const only = useBoard((s) => s.only), hidden = useBoard((s) => s.hidden)
@@ -127,7 +129,9 @@ function Details({ hide, more }: { hide(ids: string[]): void; more: More }) {
         <input id="d-name" className="bigname" aria-label="Name" placeholder="Name" value={n.data.label} onChange={(e) => S.patch(n.id, { label: e.target.value })} />
         {n.type === 'part' && <input id="d-detail" aria-label="Short description" placeholder="Short description" value={n.data.detail ?? ''} onChange={(e) => S.patch(n.id, { detail: e.target.value })} />}
         {!!n.data.stages?.length && openId !== n.id && <div className="row"><button className="solid" onClick={() => S.setOpen(n.id)}>Show its steps</button></div>}
-        {n.type === 'part' && <fieldset><legend>What happens to it</legend><div className="chips">{statuses.map((s) => <button key={s.id} data-status={s.id} className={`s-${s.id}`} aria-pressed={n.data.status === s.id} onClick={() => S.patch(n.id, { status: n.data.status === s.id ? undefined : (s.id as Status) })}>{s.name}</button>)}</div></fieldset>}
+        {n.type === 'part' && <fieldset><legend>What happens to it</legend><div className="chips">{statuses.map((s) => <button key={s.id} data-status={s.id} className={`s-${s.id}`} aria-pressed={n.data.status === s.id} onClick={() => S.patch(n.id, { status: n.data.status === s.id ? undefined : (s.id as Status) })}>{s.name}</button>)}</div>
+          {n.data.status && n.data.status !== 'undecided' && <Field key={n.data.status} id="d-why" aria-label="Why?" placeholder="Why? You can leave it empty" max={REASON} value={whyOf(decisions, n) ?? ''} set={(t) => S.setWhy(n.id, t)} />}</fieldset>}
+        {turnsInto({ nodes, edges }, n) && <div className="acts">{act('turn-into', 'spot', 'Turn into a decision', () => turnInto(n), { title: 'For something you have to choose. A branch is a choice the software makes while it runs' })}</div>}
         {n.type === 'part' && <fieldset><legend>Importance</legend><div className="chips level">{levels.map((l) => <button key={l.id} data-level={l.id} aria-pressed={levelOf(n.data) === l.id} onClick={() => S.patch(n.id, { level: l.id })}>{l.name}</button>)}</div></fieldset>}
         {n.type !== 'project' && <div className="pair"><label htmlFor="d-kind">Type</label>
           <select id="d-kind" value={n.data.kind} onChange={(e) => S.patch(n.id, { kind: e.target.value })}>
@@ -250,7 +254,7 @@ function Toast() {
 
 function Find() {
   const [q, setQ] = useState(''), [i, setI] = useState(0), nodes = useBoard((s) => s.nodes), flow = useReactFlow()
-  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open), plain: useBoard((s) => s.plain), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }).nodes
+  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open), plain: useBoard((s) => s.plain), decisions: useBoard((s) => s.decisions), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }).nodes
   const hits = q.trim() ? on.filter((n) => `${n.data.label} ${n.data.detail ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
   const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); if (view === 'services') useBoard.getState().setView('flow'); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
   return (
@@ -417,9 +421,10 @@ const wide = () => innerWidth > 1100 && !framed, shelfKey = () => `shelf-${wide(
 const shelfWas = () => { try { return (localStorage.getItem(shelfKey()) ?? (wide() ? 'yes' : 'no')) === 'yes' } catch { return wide() } }
 
 export function App() {
-  const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), across = useBoard((s) => s.across), only = useBoard((s) => s.only), hidden = useBoard((s) => s.hidden), board = useMemo(() => shown({ nodes, edges, view, open, plain, across, only, hidden }), [nodes, edges, view, open, plain, across, only, hidden]), isOpen = !!opened({ nodes, edges, view, open })
+  const { nodes, edges, decisions, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), across = useBoard((s) => s.across), only = useBoard((s) => s.only), hidden = useBoard((s) => s.hidden), board = useMemo(() => shown({ nodes, edges, decisions, view, open, plain, across, only, hidden }), [nodes, edges, decisions, view, open, plain, across, only, hidden]), isOpen = !!opened({ nodes, edges, view, open })
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
   const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [noting, setNoting] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(shelfWas), [dead, setDead] = useState('')
+  const deciding = useDeciding((s) => decisions.find((d) => d.id === s.id))
   const alt = useRef(false), started = useRef(false)
   stage.flow = flow
   hooks.toBoard = (x, y) => flow.screenToFlowPosition({ x, y })
@@ -463,7 +468,7 @@ export function App() {
       else if (cmd && k === 'a') { e.preventDefault(); if (!opened(B)) B.select(graph(B).nodes.filter((n) => n.type === 'part').map((n) => n.id)) }
       else if (B.view === 'boxes' && ids.length && !cmd && !e.altKey && arrows[e.key]) { e.preventDefault(); e.stopPropagation(); const [x, y] = arrows[e.key], far = e.shiftKey ? 40 : 10; B.nudge(ids, x * far, y * far) }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSeen(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
-      else if (e.key === 'Escape') { if (cancelPick()) return; if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else if (ids.length || B.edges.some((x) => x.selected)) B.select([]); else B.setSpot() }
+      else if (e.key === 'Escape') { if (cancelPick()) return; if (useDeciding.getState().id) { openDecision(); return } if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else if (ids.length || B.edges.some((x) => x.selected)) B.select([]); else B.setSpot() }
     }
     const move = (e: PointerEvent) => { mouse.x = e.clientX; mouse.y = e.clientY }, clips = ['copy', 'cut', 'paste'] as const
     addEventListener('keydown', key, true); addEventListener('keyup', key, true); addEventListener('pointermove', move, true); clips.forEach((c) => document.addEventListener(c, onClipboard))
@@ -542,7 +547,7 @@ export function App() {
         <Find />
         <button className="icon" data-do="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length || readOnly} onClick={S.undo}><svg viewBox="0 0 20 20"><path d="M7 4L3 8l4 4M3 8h9a5 5 0 0 1 0 9H8" /></svg></button>
         <button className="icon" data-do="redo" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length || readOnly} onClick={S.redo}><svg viewBox="0 0 20 20"><path d="M13 4l4 4-4 4M17 8H8a5 5 0 0 0 0 9h4" /></svg></button>
-        <button data-do="notes" aria-pressed={noting && !history} title="Costs, decisions, risks and questions, all in one list" onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(false); setNoting(history || !noting) }}>Notes</button>
+        <button data-do="notes" aria-pressed={noting && !history} aria-label="Decisions and notes" title="What is still open, what you decided and why, and all costs, risks and notes" onClick={() => { if (history && disk.looking) void disk.look().catch(oops); openDecision(); setHistory(false); setNoting(history || !noting || !!deciding) }}>Decisions<span className="wide"> and notes</span></button>
         <button data-do="versions" aria-pressed={history} onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(!history); void disk.loadVersions().catch(oops) }}>Versions</button>
         <button className="icon" data-do="tours" aria-label="Guided tours" title="Guided tours: learn by doing, on a practice board" onClick={showTours}><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" /><path d="M7.600 7.700a2.400 2.400 0 1 1 3.400 2.200c-.7.35-1 .8-1 1.600M10 14.200v.1" /></svg></button>
         <div className="toolbar">
@@ -611,7 +616,7 @@ export function App() {
           {disk.state === 'failed' && <div className="old warn" role="alert">{disk.problem}</div>}
           <Toast />
         </main>
-        {history ? <Versions close={() => setHistory(false)} /> : noting ? <Notes close={() => setNoting(false)} /> : !readOnly && <Details hide={hide} more={menu} />}
+        {history ? <Versions close={() => setHistory(false)} /> : deciding && !readOnly ? <DecisionPanel key={deciding.id} d={deciding} /> : noting ? <Notes close={() => setNoting(false)} /> : !readOnly && <Details hide={hide} more={menu} />}
       </div>
       {ask && <Ask q={ask} done={() => setAsk(undefined)} />}
       {picking && <LibraryPicker done={() => setPicking(false)} added={() => {

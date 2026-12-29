@@ -1,4 +1,5 @@
 // The right-click menu, and choosing a second component for it: to connect to, or to take the place of.
+import { openDecision, turnInto, turnsInto } from './deciding'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { following } from './carry'
@@ -119,7 +120,7 @@ export function Menu(go: Do) {
     if (!B.only && seenRow.length < row.length) rows.push(item('all', 'Show the hidden projects', () => go.hide([])))
     if (row.length > 1) rows.push(item('board', 'Open in its own window', () => go.apart(raw)), B.only ? item('all', 'Show the whole board', () => { B.setOnly(); go.fit() }) : item('open', 'Show only this project here', () => { B.setOnly(raw.id); go.fit() }))
     if (edit) {
-      rows.push(item('note', 'Add a note', () => writeNote(raw.id)))
+      rows.push(item('note', 'Add a decision or note', () => writeNote(raw.id)))
       if (B.view === 'flow' && row.length > 1 && !B.only) rows.push(item('first', B.across ? 'Move left' : 'Move up', () => B.reorder(raw.id, seenRow[i - 1]), { off: !i }), item('last', B.across ? 'Move right' : 'Move down', () => B.reorder(raw.id, seenRow[i + 2]), { off: i === seenRow.length - 1 }))
       line(); rows.push(item('open', 'New project from its structure', () => { B.begin(raw.id, true); go.fit() }), item('twice', 'New project from all of it', () => { B.begin(raw.id, false); go.fit() }), back(raw.id))
       if (row.length > 1) rows.push(item('board', 'Copy to a board of its own', () => go.ownBoard(raw)))
@@ -131,13 +132,14 @@ export function Menu(go: Do) {
     if (one && part && n.data.stages?.length && B.view === 'flow') { rows.push(item('open', 'Open its steps', () => { B.select([n.id]); B.setOpen(n.id) })); line() }
     if (edit && one && !plain) {
       rows.push(item('link', 'Connect to…', () => useMenu.setState({ pick: { from: n.id, how: 'link' } })))
-      if (part) rows.push(item('note', 'Add a note', () => writeNote(n.id)), item('swap', 'Take the place of…', () => useMenu.setState({ pick: { from: n.id, how: 'replace' } })))
+      if (part) rows.push(item('note', 'Add a decision or note', () => writeNote(n.id)), item('swap', 'Take the place of…', () => useMenu.setState({ pick: { from: n.id, how: 'replace' } })))
+      if (part && turnsInto(B, raw!)) rows.push(item('spot', 'Turn into a decision', () => turnInto(raw!)))
       line()
     }
     rows.push(item('copy', 'Copy', () => copy('copy'), { key: 'Ctrl+C' }))
     if (edit) {
       if (!plain) rows.push(item('cut', 'Cut', () => copy('cut'), { key: 'Ctrl+X' }), item('twice', 'Duplicate', () => B.duplicate(ids), { key: 'Ctrl+D' }))
-      if (one && part) { line(); rows.push(<div key="marks">{chips('Decision', statuses, raw!.data.status, (id) => B.patch(n.id, { status: id as never }))}{chips('Importance', levels, levelOf(raw!.data), (id) => { if (id) B.patch(n.id, { level: id as never }) })}</div>) }
+      if (one && part) { line(); rows.push(<div key="marks">{chips('What happens to it', statuses, raw!.data.status, (id) => B.patch(n.id, { status: id as never }))}{chips('Importance', levels, levelOf(raw!.data), (id) => { if (id) B.patch(n.id, { level: id as never }) })}</div>) }
       line(); const follow = B.follow && !!laterThan(ids), what = follow ? ' with what follows' : ''
       rows.push(send(`Copy${what} to`, true), send(`Move${what} to`, false)); line()
       const picked = ids.map((id) => B.nodes.find((m) => m.id === id)!), homes = new Set(picked.map((m) => (m.type === 'part' ? cameFrom(B.nodes, m)?.id : undefined))), home = homes.size === 1 ? [...homes][0] : undefined, from = new Set(ids.map((id) => projectOf(B.nodes, id)?.id))
@@ -174,5 +176,5 @@ export function Menu(go: Do) {
   )
 }
 /** Selects something, and puts the cursor where a note about it is typed. */
-const writeNote = (id: string) => { useBoard.getState().select([id]); setTimeout(() => document.getElementById('new-note')?.focus(), 80) }
+const writeNote = (id: string) => { openDecision(); useBoard.getState().select([id]); setTimeout(() => document.getElementById('new-note')?.focus(), 80) }
 const stageNode = (id: string) => stage.flow?.getNode(id) as BNode | undefined
