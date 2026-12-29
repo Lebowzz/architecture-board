@@ -12,7 +12,7 @@ import { joined, joins, keepOrder, takeOver } from './gap'
 import { putBack, type PutBack } from './putback'
 import { askedProject } from './panes'
 import { tidy } from './tidy'
-import { follow, fromNotes, isEmpty, pickOf, readDecisions, readUses, today, withWhy, type Decision, type Line, type Uses } from './decisions'
+import { follow, fromNotes, isEmpty, readDecisions, readUses, settled, withWhy, type Decision, type Line, type Uses } from './decisions'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -54,6 +54,8 @@ export type BNode = Node<Data>
 export type BEdge = Edge<{ label?: string; dashed?: boolean; /** Only in the Flow view, never saved */ route?: Route }>
 /** What is drawn. */
 export type Board = { nodes: BNode[]; edges: BEdge[] }
+/** One component just took the place of another, and `past` is how it was before that. */
+export type Place = { from: { id: string; name: string }; to: string; past: Full }
 /** All that is saved: the drawing, the decisions, and how many a month there are of something. Whatever saves, undoes or copies a whole board uses this. */
 export type Full = Board & { decisions: Decision[]; uses: Uses }
 export const full = (b: Board & Partial<Full>): Full => ({ nodes: b.nodes, edges: b.edges, decisions: b.decisions ?? [], uses: b.uses ?? {} })
@@ -283,7 +285,7 @@ type State = Full & {
   carry(o: Carry): string[]
   /** Starts a new project from another one */
   begin(id: string, only: boolean, name?: string): string
-  past: Full[]; future: Full[]; mode: 'move' | 'copy'; dropOn?: string; toast?: { text: string; undo?: boolean; n: number }; readOnly?: boolean; by: 'You' | 'Claude'
+  past: Full[]; future: Full[]; mode: 'move' | 'copy'; dropOn?: string; toast?: { text: string; undo?: boolean; n: number; place?: Place }; readOnly?: boolean; by: 'You' | 'Claude'
   onNodesChange: OnNodesChange<BNode>
   onEdgesChange: OnEdgesChange<BEdge>
   remember(): void
@@ -520,7 +522,7 @@ export const useBoard = create<State>((set, get) => {
     patch: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => { const nodes = s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)); return 'status' in data ? { nodes, decisions: follow(s.decisions, s.nodes, nodes) } : { nodes } }) },
     setDecision: (d, typing) => {
       if (typing) rememberTyping(`decision ${d.id} ${typing}`); else remember()
-      set((s) => { const was = s.decisions.find((x) => x.id === d.id), next = was && pickOf(was)?.id === pickOf(d)?.id ? d : { ...d, date: today() }; return { decisions: was ? s.decisions.map((x) => (x === was ? next : x)) : [...s.decisions, next] } })
+      set((s) => { const was = s.decisions.find((x) => x.id === d.id), next = settled(was, d); return { decisions: was ? s.decisions.map((x) => (x === was ? next : x)) : [...s.decisions, next] } })
     },
     removeDecision: (id) => { const d = get().decisions.find((x) => x.id === id); if (!d) return; remember(); set((s) => ({ decisions: s.decisions.filter((x) => x !== d) })); if (!isEmpty(d)) get().say('Removed the decision', true) },
     setWhy: (id, why) => { const n = get().nodes.find((m) => m.id === id); if (!n) return; rememberTyping(`why ${id} ${n.data.status}`); set((s) => ({ decisions: withWhy(s.decisions, n, why, uid()) })) },
@@ -551,6 +553,7 @@ export const useBoard = create<State>((set, get) => {
       const next = takeOver(board, id, old)
       set({ ...next, nodes: only(next.nodes, new Set([id])), decisions: follow(board.decisions, board.nodes, next.nodes) })
       get().say(`${name(id)} took the place of ${name(old)}`, true)
+      set((s) => ({ toast: { ...s.toast!, place: { from: { id: old, name: name(old) }, to: id, past: s.past.at(-1)! } } }))
     },
     remove: (nodeIds, edgeIds, join) => {
       if (!nodeIds.length && !edgeIds.length) return

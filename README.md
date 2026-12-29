@@ -158,6 +158,8 @@ Write down what you decided and why, right on what it is about. The board shows 
 
 Claude can write decisions down for you. It only suggests an answer, until you say which one you choose.
 
+Later you can look back. Mark how it turned out, and choose **Decide again** when another answer is better. The old answer stays under **Before this**.
+
 ![The panel Decisions and notes lists what is still open and what is decided. The same answers stand beside the project's name and under the components.](docs/images/notes.png)
 
 ### Everything you can do
@@ -177,6 +179,10 @@ Claude can write decisions down for you. It only suggests an answer, until you s
 | Ask something first, and decide later | Choose **Question** instead. Click the question to add up to five choices, with a few words why yes and why not, and then **Choose this** |
 | Say why something is Keep, Rework, Drop or New | Click the component, mark it, and fill in **Why?** under the marks |
 | Note a cost or a risk | Click a component or a project, choose the kind under **Decisions and notes**, and type a few words. At most four on one thing |
+| Say how a decision turned out | Open the decision and choose **Right**, **Partly** or **Wrong**. You can add what you learned, up to 60 characters. Nothing is counted, and you can leave it empty |
+| Change your mind later | Open the decision and choose **Decide again**. The question is open again, and the old answer, its reason and how it turned out stay under **Before this** |
+| Be reminded to look back | Open the decision and choose **In 3 months** or **In a year**. On that day it moves to **Look back** in the list. Nothing pops up |
+| Remember what something replaced | After **Take the place of…**, choose **Write down why** in the message below. The new component becomes the answer, and the old one stays under **Before this** |
 | See what is open and what is decided | Choose **Decisions and notes** at the top. Click a name to go there, or a decision to open it. A decision about something you removed stays in the list |
 | See more than four lines | The board shows at most four lines under one thing, open questions first, and then how many more there are. Click it to see them all |
 | Turn a loose Branch card into a decision | Right-click it and choose **Turn into a decision**. A Branch is for a choice the software makes while it runs |

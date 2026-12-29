@@ -141,7 +141,7 @@ await test('lists every tool, with annotations', async () => {
   const { tools } = await client.listTools();
   assert.deepEqual(
     tools.map((t) => t.name).sort(),
-    ('open_app get_board list_kinds decide add_note edit_note add_many tidy add_component add_area add_project update move new_project_from add_library move_project take_place connect update_connection remove focus set_view get_steps set_steps show_steps say ' +
+    ('open_app get_board list_kinds decide look_back add_note edit_note add_many tidy add_component add_area add_project update move new_project_from add_library move_project take_place connect update_connection remove focus set_view get_steps set_steps show_steps say ' +
       'undo redo screenshot list_files use_boards new_file save_version list_versions put_back_project restore_version').split(' ').sort(),
   );
   const get = (name) => tools.find((t) => t.name === name);
@@ -152,6 +152,7 @@ await test('lists every tool, with annotations', async () => {
   assert.match(client.getInstructions(), /get_board/);
   // Claude suggests; the user chooses.
   assert.match(get('decide').description, /ONLY after the user said/);
+  assert.match(get('look_back').description, /ONLY after the user said so/);
   assert.match(client.getInstructions(), /\(pick\) only after the user said/);
   assert.doesNotMatch(client.getInstructions() + JSON.stringify(tools), /no reasons/i);
 });
@@ -167,6 +168,8 @@ await test('a folder without a board does nothing until the user chose one', asy
   assert.equal(fake.to.pop(), undefined);
   assert.equal((await call('add_note', { on: 'c1', kind: 'cost', text: 'x'.repeat(61) })).isError, true, 'notes stay short');
   for (const bad of [{ question: 'x'.repeat(61) }, { choices: [{ text: 'x'.repeat(61) }] }, { choices: [{ text: 'A', yes: 'x'.repeat(61) }] }]) assert.match((await call('decide', bad)).text, /Shorten it/);
+  assert.match((await call('look_back', { id: 'd1', learned: 'x'.repeat(61) })).text, /Shorten it/);
+  assert.equal((await call('look_back', { id: 'd1', turned: 'great' })).isError, true);
   assert.equal((await call('add_note', { on: 'c1', kind: 'decision', text: 'x' })).isError, true, 'decisions have their own tool');
   assert.equal(fake.received.length, 0);
   assert.equal((await call('use_boards', { names: ['Nope'] })).isError, true);

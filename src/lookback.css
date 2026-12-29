@@ -1,0 +1,8 @@
+.deciding [data-do=decide-again] { margin: 10px 0 18px }
+.turned [data-turned=right][aria-pressed=true] { background: #0b7a4b; color: #fff } .turned [data-turned=partly][aria-pressed=true] { background: #8a5a00; color: #fff } .turned [data-turned=wrong][aria-pressed=true] { background: #b3161f; color: #fff }
+.deciding .learned { margin-top: 7px; font-size: 14px }
+.before ul { display: grid; gap: 7px; margin: 6px 0 0; padding: 0; list-style: none } .before li { border: 1px solid var(--rule); border-radius: 10px; padding: 8px 10px; overflow-wrap: anywhere } .before p { margin: 2px 0 0; font-size: 14px; line-height: 1.3 } .before small { display: block; margin-top: 2px; line-height: 1.35 }
+.beforehead { display: flex; align-items: flex-start; gap: 7px } .beforehead b { flex: 1; font-weight: 650 } .beforehead button { padding: 0 8px; background: none; font-size: 17px; line-height: 1.3 } .beforehead button:hover { background: var(--soft) }
+.before details { margin: 5px 0 0; padding: 0; border: 0 } .before summary { font-size: 13px; font-weight: 400; color: var(--quiet) } .before .chips { margin-top: 6px }
+.before .t-right { color: light-dark(#0b6b43, #6fd3a5) } .before .t-partly { color: light-dark(#7a4f00, #e8bd62) } .before .t-wrong { color: light-dark(#a3121b, #ff9c96) }
+.deciding [data-remind][aria-pressed=true] { background: var(--ink); color: var(--panel) }

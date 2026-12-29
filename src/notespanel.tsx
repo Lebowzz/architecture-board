@@ -1,9 +1,10 @@
 // Writing decisions and short notes, and the list of all of them.
 import { useState } from 'react'
 import { stage } from './control'
-import { ANSWER, QUESTION, REASON, asks, bare, isDecided, isOpen, notPicked, pickOf, suggestionOf, type Decision } from './decisions'
+import { ANSWER, QUESTION, REASON, asks, bare, isDecided, isDue, isOpen, notPicked, pickOf, suggestionOf, type Decision } from './decisions'
 import { aboutOf, openDecision } from './deciding'
 import { shown, within } from './flow'
+import { OutcomeLine, useToday } from './lookback'
 import { PinIcon } from './pins'
 import { PIN, PINS, abs, isBox, pinKinds, projectOf, size, uid, useBoard, type BNode, type PinKind } from './store'
 
@@ -49,7 +50,7 @@ export function goTo(n: BNode) {
 }
 
 /** One decision in the list. What it is about takes you there, and the rest opens it. */
-function Card({ d, nodes }: { d: Decision; nodes: BNode[] }) {
+function Card({ d, nodes, due }: { d: Decision; nodes: BNode[]; due?: boolean }) {
   const n = nodes.find((m) => m.id === d.on), about = aboutOf(d, nodes), c = pickOf(d), hint = suggestionOf(d), not = notPicked(d), open = () => (d.status && n ? goTo(n) : openDecision(d.id))
   return <li className={c ? 'n-decision' : 'n-question'}>
     {about && (n ? <button className="about" title="Show it on the board" onClick={() => goTo(n)}>{about}</button> : <p className="about">{about}</p>)}
@@ -58,6 +59,8 @@ function Card({ d, nodes }: { d: Decision; nodes: BNode[] }) {
     {c?.yes && <p>{c.yes}</p>}
     {hint && <small>Claude suggests: {hint.text}</small>}
     {not.length > 0 && <small>Not chosen: {not.map((x) => x.text).join(', ')}</small>}
+    <OutcomeLine d={d} />
+    {due && <button className="solid" data-do="look-back" aria-label={`Look back: ${c!.text}`} onClick={open}>Look back</button>}
     {!c && <button className="solid" data-do="decide" aria-label={`Decide: ${asks(d)}`} onClick={open}>Decide</button>}
   </li>
 }
@@ -65,7 +68,7 @@ function Card({ d, nodes }: { d: Decision; nodes: BNode[] }) {
 export function Notes({ close }: { close(): void }) {
   const nodes = useBoard((s) => s.nodes), decisions = useBoard((s) => s.decisions), readOnly = useBoard((s) => s.readOnly), [only, setOnly] = useState<PinKind>(), picked = nodes.filter((n) => n.selected), one = picked.length === 1 && !readOnly ? picked[0] : undefined
   const all = nodes.flatMap((n) => (n.data.pins ?? []).map((p) => ({ n, p }))), kinds = pinKinds.map((k) => ({ ...k, list: all.filter((x) => x.p.kind === k.id) })).filter((k) => k.list.length)
-  const open = decisions.filter(isOpen), unsure = nodes.filter((n) => n.data.status === 'undecided'), decided = decisions.filter(isDecided).sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')), waits = open.length + unsure.length, some = waits + decided.length
+  const day = useToday(), due = decisions.filter((d) => isDue(d, day)).sort((a, b) => a.look_back!.localeCompare(b.look_back!)), open = decisions.filter(isOpen), unsure = nodes.filter((n) => n.data.status === 'undecided'), decided = decisions.filter((d) => isDecided(d) && !due.includes(d)).sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')), waits = open.length + unsure.length, some = waits + due.length + decided.length
   const chips = [...(some ? [{ id: 'decision' as PinKind, text: `Decisions ${some}` }] : []), ...kinds.map((k) => ({ id: k.id, text: `${k.many} ${k.list.length}` }))], chosen = chips.some((k) => k.id === only) ? only : undefined, has = (k: PinKind) => !chosen || chosen === k
   return (
     <aside className="details notes" aria-label="Decisions and notes">
@@ -74,6 +77,7 @@ export function Notes({ close }: { close(): void }) {
       {chips.length > 1 && <div className="chips notefilter" role="group" aria-label="Show"><button aria-pressed={!chosen} onClick={() => setOnly(undefined)}>All</button>{chips.map((k) => <button key={k.id} aria-pressed={chosen === k.id} onClick={() => setOnly(chosen === k.id ? undefined : k.id)}>{k.text}</button>)}</div>}
       {has('decision') && waits > 0 && <section data-list="open"><h3>Still open <small>{waits}</small></h3><ul className="declist">{open.map((d) => <Card key={d.id} d={d} nodes={nodes} />)}
         {unsure.map((n) => <li key={n.id} className="n-question"><p className="about">Marked Undecided</p><button className="answer" data-undecided={n.id} title="Show it on the board" onClick={() => goTo(n)}><PinIcon kind="question" /><b>{n.data.label}</b></button></li>)}</ul></section>}
+      {has('decision') && due.length > 0 && <section data-list="back"><h3>Look back <small>{due.length}</small></h3><ul className="declist">{due.map((d) => <Card key={d.id} d={d} nodes={nodes} due />)}</ul></section>}
       {has('decision') && decided.length > 0 && <section data-list="decided"><h3>Decided <small>{decided.length}</small></h3><ul className="declist">{decided.map((d) => <Card key={d.id} d={d} nodes={nodes} />)}</ul></section>}
       {kinds.filter((k) => has(k.id)).map((k) => <section key={k.id}><h3>{k.many}</h3><ul className="notelist">{k.list.map(({ n, p }) => { const home = n.type === 'project' ? undefined : projectOf(nodes, n.id)
         return <li key={n.id + p.id}><button className={`n-${p.kind}`} onClick={() => goTo(n)}><PinIcon kind={p.kind} /><span><b>{p.text}</b><small>{n.data.label}{home ? `, ${home.data.label}` : ''}</small></span></button></li> })}</ul></section>)}

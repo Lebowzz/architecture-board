@@ -43,6 +43,7 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | `add_component`, `add_area`, `add_project` | Add something to the board |
 | `add_many` | Adds many components and connections in one call, as one step to undo |
 | `decide` | Write down a decision or an open question, with choices and short reasons, or change one. Claude marks a choice as chosen only after you said so. Until then it suggests |
+| `look_back` | Write down how a decision turned out and what was learned, set a reminder, or open the question again. Claude records an outcome only after you said so |
 | `add_note`, `edit_note` | Write, change or remove a short note, such as a cost or a risk |
 | `update` | Changes a component, area or project |
 | `move` | Moves or copies things into another box, alone or with everything that follows them |
