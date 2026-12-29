@@ -3,7 +3,8 @@ import { libraries } from './libraries'
 import { create } from 'zustand'
 import type { ReactFlowInstance } from '@xyflow/react'
 import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
-import { inOrder, abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data, views } from './store'
+import { inOrder, abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data, type Pin, PIN, PINS, pinKinds, uid, views } from './store'
+import { build, type Plan } from './build'
 import { patternOf, patterns } from './patterns'
 import { levelOf, shown, within } from './flow'
 import { readStages } from './steps'
@@ -87,6 +88,13 @@ function details(a: any): Partial<Data> {
   return d
 }
 
+/** What a call made or changed, with its name, so a mix-up of ids shows at once. */
+const named = (id: string) => { const n = node(id); return { id, name: n.data.label, ...(n.type === 'project' ? {} : { kind: n.data.kind }) } }
+const pinText = (v: unknown) => { const t = need(v, 'text').replace(/\s+/g, ' '); if (t.length > PIN) throw new Refuse(`A note is one short line of up to ${PIN} characters, and this is ${t.length}. Say only what matters at a glance; put the rest in the component's background with update.`); return t }
+const pinKind = (v: unknown) => { const k = pinKinds.find((x) => x.id === v); if (!k) throw new Refuse(`kind must be one of: ${pinKinds.map((x) => x.id).join(', ')}.`); return k.id }
+const newPins = (v: unknown): Pin[] | undefined => { if (v === undefined) return undefined; if (!Array.isArray(v) || v.length > PINS) throw new Refuse(`short_notes must be a list of up to ${PINS}.`); return v.length ? v.map((p) => ({ id: uid(), kind: pinKind(p?.kind), text: pinText(p?.text) })) : undefined }
+const pinsOut = (d: Data) => d.pins?.map(({ id, kind, text }) => ({ id, kind, text }))
+
 async function add(a: any, isArea: boolean) {
   const kind = kindName(a.kind, isArea), d = { ...details(a), label: need(a.name, 'name') }, S = useBoard.getState
   const into = a.in !== undefined ? box(a.in) : undefined
@@ -107,7 +115,7 @@ async function add(a: any, isArea: boolean) {
   await press()
   if (!into || inFlow()) await show([rect(id)])
   S().patch(id, d)
-  return { id }
+  return named(id)
 }
 
 const commands: Record<string, (a: any) => Promise<unknown>> = {
@@ -117,9 +125,9 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     const some = nodes.filter((n) => !only || projectOf(nodes, n.id)?.id === only.id), ids = new Set(some.map((n) => n.id))
     return {
       file: useDisk.getState().name,
-      projects: inOrder(some).map((n) => ({ id: n.id, name: n.data.label, color: n.data.color })),
-      areas: some.filter((n) => n.type === 'area').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, in: n.parentId })),
-      components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, status: n.data.status, pattern: n.data.pattern, importance: levelOf(n.data) === 'minor' ? 'supporting' : levelOf(n.data), steps: n.data.stages?.reduce((t, s) => t + s.steps.length, 0), in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
+      projects: inOrder(some).map((n) => ({ id: n.id, name: n.data.label, color: n.data.color, short_notes: pinsOut(n.data) })),
+      areas: some.filter((n) => n.type === 'area').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, in: n.parentId, short_notes: pinsOut(n.data) })),
+      components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, short_notes: pinsOut(n.data), status: n.data.status, pattern: n.data.pattern, importance: levelOf(n.data) === 'minor' ? 'supporting' : levelOf(n.data), steps: n.data.stages?.reduce((t, s) => t + s.steps.length, 0), in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
       connections: edges.filter((e) => ids.has(e.source) || ids.has(e.target)).map((e) => ({ id: e.id, from: e.source, to: e.target, label: e.data?.label, dashed: !!e.data?.dashed })),
     }
   },
@@ -136,7 +144,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     await toElement(document.querySelector('[data-do="add-project"]'))
     const id = useBoard.getState().addProject(name, c)
     await show([rect(id)], true)
-    return { id }
+    return named(id)
   },
   update: async (a) => {
     const n = node(a.id), d = details(a)
@@ -147,7 +155,52 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     await show([rect(n.id)]); await toNode(n.id); await press()
     useBoard.getState().select([n.id])
     useBoard.getState().patch(n.id, d)
-    return { id: n.id }
+    return named(n.id)
+  },
+  add_note: async (a) => {
+    const n = node(a.on), pin: Pin = { id: uid(), kind: pinKind(a.kind), text: pinText(a.text) }, pins = n.data.pins ?? []
+    if (pins.length >= PINS) throw new Refuse(`${n.data.label} already has ${PINS} notes, which is the most. Change one with edit_note, or remove one.`)
+    if (pins.some((p) => p.kind === pin.kind && p.text.toLowerCase() === pin.text.toLowerCase())) throw new Refuse(`${n.data.label} already says that.`)
+    await show([rect(n.id)]); await toNode(n.id); await press()
+    useBoard.getState().setPins(n.id, [...pins, pin])
+    return { note: pin.id, on: named(n.id), all: pinsOut(node(n.id).data) }
+  },
+  edit_note: async (a) => {
+    const n = node(a.on), pins = n.data.pins ?? [], was = pins.find((p) => p.id === a.note)
+    if (!was) throw new Refuse(`${n.data.label} has no note with that id. get_board shows them as short_notes.`, 'not_found')
+    if (a.text === undefined && a.kind === undefined) throw new Refuse('Say what to change: text or kind. Empty text removes the note.')
+    const next = { ...was, ...(a.kind === undefined ? {} : { kind: pinKind(a.kind) }), ...(a.text ? { text: pinText(a.text) } : {}) }
+    await show([rect(n.id)]); await toNode(n.id); await press()
+    useBoard.getState().setPins(n.id, a.text === '' ? pins.filter((p) => p !== was) : pins.map((p) => (p === was ? next : p)))
+    return { on: named(n.id), all: pinsOut(node(n.id).data) ?? [] }
+  },
+  add_many: async (a) => {
+    const list = (v: unknown, what: string): any[] => { if (v === undefined) return []; if (!Array.isArray(v) || v.length > 200) throw new Refuse(`${what} must be a list of up to 200.`); return v }
+    const opt = (v: unknown, what: string) => (v === undefined ? undefined : need(v, what)), base = (x: any) => ({ ...details(x), label: need(x?.name, 'name'), pins: newPins(x.short_notes) })
+    const plan: Plan = {
+      projects: list(a.projects, 'projects').map((x) => ({ ref: opt(x.ref, 'ref'), data: { ...base(x), kind: 'project', color: x.color === undefined ? undefined : color(x.color) } })),
+      areas: list(a.areas, 'areas').map((x) => ({ ref: opt(x.ref, 'ref'), in: opt(x.in, 'in'), data: { ...base(x), kind: kindName(x.kind, true) } })),
+      parts: list(a.components, 'components').map((x) => ({ ref: opt(x.ref, 'ref'), in: opt(x.in, 'in'), data: { ...base(x), kind: kindName(x.kind, false) } })),
+      links: list(a.connections, 'connections').map((x) => ({ from: need(x.from, 'from'), to: need(x.to, 'to'), label: x.label === undefined ? undefined : text(x.label, 'label', 120), dashed: !!x.dashed })),
+    }
+    if (!plan.projects.length && !plan.areas.length && !plan.parts.length && !plan.links.length) throw new Refuse('There is nothing to add.')
+    // Everything is checked first, so a mistake in one leaves the board as it was.
+    const s = useBoard.getState(), { made, linked, ...next } = build({ nodes: s.nodes, edges: s.edges }, plan, (why) => new Refuse(`${why} Nothing was added.`)), n = plan.parts.length
+    check()
+    s.replace(next, n ? `Added ${n} component${n === 1 ? '' : 's'}` : linked.length ? `Added ${linked.length} connection${linked.length === 1 ? '' : 's'}` : `Added ${next.nodes.find((x) => x.id === made[0].id)!.data.label}`)
+    await wait(80)
+    const parts = made.map((m) => m.id).filter((id) => node(id).type === 'part'), look = made.length ? made.map((m) => m.id) : next.edges.filter((e) => linked.includes(e.id)).flatMap((e) => [e.source, e.target])
+    await show([...new Set(look.map((id) => projectOf(nodesNow(), id)?.id ?? id))].map(rect), true)
+    // A look at some of them, so the person sees where they went.
+    for (const id of parts.filter((_, i) => i % Math.ceil(parts.length / 6) === 0)) { await toNode(id); await press() }
+    const label = (id: string) => node(id).data.label
+    return { made: made.map((m) => ({ ...(m.ref === undefined ? {} : { ref: m.ref }), ...named(m.id) })), connections: next.edges.filter((e) => linked.includes(e.id)).map((e) => ({ id: e.id, from: label(e.source), to: label(e.target) })) }
+  },
+  tidy: async (a) => {
+    const n = a.project === undefined ? undefined : node(a.project); if (n && n.type !== 'project') throw new Refuse('project must be the id of a project.')
+    if (useBoard.getState().view !== 'boxes') { await toElement(document.querySelector('[data-view="boxes"]')); useBoard.getState().setView('boxes'); await wait(150) }
+    await toElement(document.querySelector('[data-do="tidy"]')); useBoard.getState().tidy(n?.id); await fit()
+    return {}
   },
   move: async (a) => {
     const ids = idList(a.ids).map((i) => node(i)), to = box(a.to), S = useBoard.getState
@@ -191,7 +244,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     await show([rect(f.id), rect(t.id)]); await toNode(f.id); await press(); await toNode(t.id); await press()
     const id = useBoard.getState().connect(f.id, t.id)!
     if (label || a.dashed) useBoard.getState().patchEdge(id, { label, dashed: !!a.dashed })
-    return { id }
+    return { id, from: named(f.id), to: named(t.id) }
   },
   update_connection: async (a) => {
     const e = link(a.id); if (!e) throw new Refuse('There is no connection with that id. Call get_board for current ids.', 'not_found')
@@ -261,7 +314,11 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
   redo: async () => { const done = useBoard.getState().future.length > 0; await toElement(document.querySelector('[data-do="redo"]')); useBoard.getState().redo(); return { done } },
   screenshot: async (a) => {
     if (a.project !== undefined && node(a.project).type !== 'project') throw new Refuse('project must be the id of a project.')
-    const p = await picture(a.project, 1800)
+    const ids = a.ids === undefined ? undefined : idList(a.ids).map((i) => node(i).id)
+    if (ids && a.project !== undefined) throw new Refuse('Use project or ids, not both.')
+    // In flow an area has no box of its own, so what is in it is pictured.
+    const inside = ids && inFlow() ? ids.flatMap((i) => (node(i).type === 'area' ? [...withInside(nodesNow(), [i])] : [i])) : ids
+    const p = await picture(a.project, 1800, inside)
     return { png: p.url.slice(p.url.indexOf(',') + 1), width: p.width, height: p.height }
   },
   list_files: async () => { await useDisk.getState().refresh(); const { files, folder, name } = useDisk.getState(); return { current: name, folder, files } },
@@ -281,10 +338,11 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
   },
   restore_version: async (a) => { await toElement(document.querySelector('[data-do="versions"]')); return { restored: await useDisk.getState().restore(need(a.id, 'id'), 'Claude') } },
 }
-const onBoard = new Set(['add_component', 'add_area', 'add_project', 'update', 'move', 'new_project_from', 'add_library', 'move_project', 'take_place', 'put_back_project', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
+const onBoard = new Set(['add_note', 'edit_note', 'add_many', 'add_component', 'add_area', 'add_project', 'update', 'move', 'new_project_from', 'add_library', 'move_project', 'take_place', 'put_back_project', 'connect', 'update_connection', 'remove', 'focus', 'set_steps', 'show_steps'])
 const words: Record<string, string> = {
   get_board: 'Reading the board', list_kinds: 'Looking at the components', add_component: 'Adding a component', add_area: 'Adding an area', add_project: 'Adding a project', update: 'Editing', move: 'Moving', new_project_from: 'Starting a project', add_library: 'Adding a library', move_project: 'Moving a project', take_place: 'Replacing a component', connect: 'Connecting',
   update_connection: 'Editing a connection', remove: 'Removing', focus: 'Looking', set_view: 'Changing the view', get_steps: 'Reading the steps', set_steps: 'Writing the steps', show_steps: 'Opening the steps', say: 'Talking', undo: 'Undoing', redo: 'Redoing', screenshot: 'Taking a picture', list_files: 'Reading your file list', open_file: 'Opening a board', new_file: 'Making a board',
+  add_note: 'Writing a note', edit_note: 'Editing a note', add_many: 'Adding several things', tidy: 'Tidying up',
   save_version: 'Saving a version', list_versions: 'Reading versions', restore_version: 'Going back to a version', put_back_project: 'Putting a project back',
 }
 /** Fits the whole board in the window. */

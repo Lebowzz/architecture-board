@@ -8,6 +8,7 @@ import { Box, Link, Part, Steps } from './canvas'
 import { ClaudeCursor, fit, listen, stage } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
+import { Notes, NotesEditor } from './notespanel'
 import { UpdateButton, UpdateDialog, UpdateNotice, look, useUpdates } from './updates'
 import { graph, levelOf, opened, shown, within } from './flow'
 import { following } from './carry'
@@ -125,7 +126,8 @@ function Details() {
           <select id="d-pattern" value={n.data.pattern ?? ''} onChange={(e) => S.patch(n.id, { pattern: e.target.value || undefined })}>
             <option value="">None</option>{patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>{n.data.pattern && <p className="hintline">{patternOf(n.data.pattern)!.hint}</p>}</>}
-        <label htmlFor="d-notes">Notes</label><textarea id="d-notes" rows={4} value={n.data.notes ?? ''} onChange={(e) => S.patch(n.id, { notes: e.target.value })} />
+        <NotesEditor key={n.id} n={n} />
+        <label htmlFor="d-notes">Background</label><textarea id="d-notes" rows={3} placeholder="Longer text, shown only here" value={n.data.notes ?? ''} onChange={(e) => S.patch(n.id, { notes: e.target.value })} />
         {box?.type === 'area' && <><h3>Runs in</h3><ul className="links"><li><button data-do="runs-in" onClick={() => S.select([box.id])}><b>{box.data.label}</b></button></li></ul></>}
         {n.type === 'area' && inside.length > 0 && <><h3>Inside it</h3><ul className="links inside-it">{inside.map((m) => <li key={m.id}><button onClick={() => { if (plain && !seen.nodes.some((x) => x.id === m.id)) S.setPlain(false); S.select([m.id]) }}><b>{m.data.label}</b>: {kindOf(m.data.kind).name}</button></li>)}</ul></>}
         {steps('Comes before', before, 'source')}{steps('Comes after', after, 'target')}
@@ -323,6 +325,7 @@ function Toolbar() {
         {pick(!across, 'Stacked', 'Projects one below the other. Drag a project by its name to change the order.', () => { S.setAcross(false); void fit() }, 'stacked')}
         {pick(across, 'Side by side', 'Projects next to each other. Drag a project by its name to change the order.', () => { S.setAcross(true); void fit() }, 'across')}
       </fieldset>}
+      {view === 'boxes' && !readOnly && <button data-do="tidy" title="Put everything neatly next to each other, wider than tall" onClick={() => { S.tidy(); void fit() }}>Tidy up</button>}
       {!(plain && flow) && <PatternBar />}
       {!readOnly && <div className="take"><span>Drag to another project:</span>
         <fieldset className="mode"><legend>Copy or move</legend>
@@ -391,7 +394,7 @@ function pasteText(text: string) {
 export function App() {
   const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), across = useBoard((s) => s.across), only = useBoard((s) => s.only), hidden = useBoard((s) => s.hidden), board = useMemo(() => shown({ nodes, edges, view, open, plain, across, only, hidden }), [nodes, edges, view, open, plain, across, only, hidden]), isOpen = !!opened({ nodes, edges, view, open })
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
-  const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(() => innerWidth > (S.only ? 1200 : 800) && !framed), [dead, setDead] = useState('')
+  const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [noting, setNoting] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(() => innerWidth > (S.only ? 1200 : 800) && !framed), [dead, setDead] = useState('')
   const alt = useRef(false), started = useRef(false)
   stage.flow = flow
   hooks.toBoard = (x, y) => flow.screenToFlowPosition({ x, y })
@@ -470,7 +473,7 @@ export function App() {
   const [gliding, setGliding] = useState(false), counts = useRef<{ n: number; view: string; name?: string }>(undefined), size0 = nodes.length * 10000 + edges.length
   if (counts.current?.n !== size0 || counts.current.view !== view || counts.current.name !== disk.name) {
     const was = counts.current; counts.current = { n: size0, view, name: disk.name }
-    if (was && was.view === view && was.name === disk.name && view === 'flow' && !gliding) setGliding(true)
+    if (was && was.view === view && was.name === disk.name && view === 'flow' && !gliding && !document.hidden) setGliding(true)
   }
   useEffect(() => { if (!gliding) return; const id = setTimeout(() => setGliding(false), 550); return () => clearTimeout(id) }, [gliding, size0])
   const dot = useViewportStore((s) => Math.round(Math.min(3, Math.max(1, 0.75 / s.transform[2])) * 4) / 4), picking2 = useMenu((s) => !!s.pick)
@@ -500,6 +503,7 @@ export function App() {
         </fieldset>
         <button className="icon" data-do="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length || readOnly} onClick={S.undo}><svg viewBox="0 0 20 20"><path d="M7 4L3 8l4 4M3 8h9a5 5 0 0 1 0 9H8" /></svg></button>
         <button className="icon" data-do="redo" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length || readOnly} onClick={S.redo}><svg viewBox="0 0 20 20"><path d="M13 4l4 4-4 4M17 8H8a5 5 0 0 0 0 9h4" /></svg></button>
+        <button data-do="notes" aria-pressed={noting && !history} title="Costs, decisions, risks and questions, all in one list" onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(false); setNoting(history || !noting) }}>Notes</button>
         <button data-do="versions" aria-pressed={history} onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(!history); void disk.loadVersions().catch(oops) }}>Versions</button>
         <button className="icon" data-do="tours" aria-label="Guided tours" title="Guided tours: learn by doing, on a practice board" onClick={showTours}><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" /><path d="M7.600 7.700a2.400 2.400 0 1 1 3.400 2.200c-.7.35-1 .8-1 1.600M10 14.200v.1" /></svg></button>
       </header>
@@ -552,7 +556,7 @@ export function App() {
           {disk.state === 'failed' && <div className="old warn" role="alert">{disk.problem}</div>}
           <Toast />
         </main>
-        {history ? <Versions close={() => setHistory(false)} /> : !readOnly && <Details />}
+        {history ? <Versions close={() => setHistory(false)} /> : noting ? <Notes close={() => setNoting(false)} /> : !readOnly && <Details />}
       </div>
       {ask && <Ask q={ask} done={() => setAsk(undefined)} />}
       {picking && <LibraryPicker done={() => setPicking(false)} added={() => {

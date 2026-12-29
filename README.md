@@ -163,6 +163,8 @@ Right-click a component, a connection, a project or the empty board to see what 
 | Remove a component in the middle | Delete keeps the rest in order. Right-click and choose **Remove, and join what is around it** to connect the two sides as well |
 | Edit, mark as Keep, Rework, Drop or New | Click it and use the panel on the right |
 | Make main software stand out | Click the component and choose Main, Normal or Supporting. In Flow, main ones are bigger, and supporting ones move below |
+| Note a cost, a decision, a risk or a question | Click a component or a project, choose the kind under **Notes**, and type a few words. It stays in sight on the board: under a component in Flow, beside a project's name, and as small signs in Boxes. Notes are one short line, at most four on one thing |
+| See all notes together | Choose **Notes** at the top. Pick a kind, such as Costs, and click a note to go to what it is about |
 | Mark a design pattern, such as Adapter | Click the component and choose it under Design pattern |
 | Start from a popular library | Choose **Start from a library** on the left. LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK and Microsoft Agent Framework are ready, with what runs in which resource and what is inside |
 
@@ -201,6 +203,7 @@ Right-click a component, a connection, a project or the empty board to see what 
 | Drag from one window to another | Drag a component past the edge of the window and drop it in the other one. On a component there, it comes after that one. This also works between windows with different boards |
 | Hide projects | Right-click a project and choose **Hide this project**. It stays on the board. Click its name at the top to show it again |
 | Undo, redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
+| Tidy up | In Boxes, choose **Tidy up**. Everything goes neatly next to each other, wider than tall |
 | Move a little | Arrow keys in Boxes, with Shift for bigger steps |
 
 **Work with several boards**

@@ -3,6 +3,8 @@ import { EdgeLabelRenderer, Handle, NodeResizer, Position, getBezierPath, useInt
 import { AreaIcon, H, Shape, W, kindOf } from './kinds'
 import { PatternIcon, patternOf } from './patterns'
 import { graph, opened, trail } from './flow'
+import { fitWords } from './fit'
+import { HeadPins, Pins } from './pins'
 import { SH, SW, type StepKind } from './steps'
 import { projectOf, statuses, useBoard, type BEdge, type BNode } from './store'
 
@@ -34,19 +36,21 @@ export function useDim(id: string, edge = false) {
 
 export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
   const kind = kindOf(data.kind), far = useDim(id), target = useBoard((s) => s.held?.after === id), dim = far && !data.near, pattern = patternOf(data.pattern), [t, r, b, l] = kind.pad
-  const word = Math.max(...data.label.split(/[\s_/.-]+/).map((w) => w.length), 1), room = (W - l - r) / (word * 0.6)
-  const style = { padding: `${t}px ${r}px ${b}px ${l}px`, textAlign: kind.align ?? 'center', '--near': `${Math.min(15, Math.max(10, room))}px`, '--far': `${Math.min(21, Math.max(12, room))}px` } as CSSProperties
+  // On a note, the text is the point, so without a short line it shows its longer one.
+  const detail = data.detail || (kind.cat === 'notes' ? data.notes : undefined), fit = fitWords(data.label, detail, W - l - r, H - t - b)
+  const style = { padding: `${t}px ${r}px ${b}px ${l}px`, textAlign: kind.align ?? 'center', '--near': `${fit.near}px`, '--far': `${fit.far}px`, '--small': `${fit.small}px`, '--rows': fit.rows } as CSSProperties
   const big = data.big && data.big !== 1 ? { transform: `scale(${data.big})`, transformOrigin: '0 0' } : undefined
   return (
-    <div className={`part c-${kind.cat} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data.status === 'drop' ? 'dropped' : ''} ${pattern ? 'patterned' : ''} ${data.level === 'main' ? 'main' : ''} ${target ? 'target' : ''}`} style={big} title={data.notes || undefined}>
+    <div className={`part c-${kind.cat} ${selected ? 'on' : ''} ${dim ? 'dim' : ''} ${data.status === 'drop' ? 'dropped' : ''} ${pattern ? 'patterned' : ''} ${data.level === 'main' ? 'main' : ''} ${target ? 'target' : ''}`} style={big} title={[data.detail, data.notes].filter(Boolean).join('\n\n') || undefined}>
       <Shape kind={kind} />
-      <div className="words" style={style}><b><Breakable text={data.label} /></b>{data.detail && <small>{data.detail}</small>}</div>
+      <div className="words" style={style}><b><Breakable text={data.label} /></b>{detail && fit.rows > 0 && <small>{detail}</small>}</div>
       {data.status && <span className={`status s-${data.status}`}>{statuses.find((s) => s.id === data.status)!.name}</span>}
       {pattern && <span className="pattern" title={pattern.hint}><PatternIcon id={pattern.id} />{pattern.name}</span>}
       {!!data.stages?.length && <span className={`inside ${data.status ? 'beside' : ''}`}>{data.stages.reduce((n, s) => n + s.steps.length, 0)} steps</span>}
       {data.first && <span className="first">Start</span>}
       {data.place && <span className="place">{data.place}</span>}
       {data.from && <span className="from" style={{ background: data.fromColor }}>from {data.from}</span>}
+      <Pins data={data} />
       {[Position.Top, Position.Right, Position.Bottom, Position.Left].map((p) => <Handle key={p} id={p} type="source" position={p} />)}
     </div>
   )
@@ -54,7 +58,7 @@ export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
 
 const zoomOf = (s: { transform: [number, number, number] }) => Math.round(s.transform[2] * 20) / 20
 
-export const Box = memo(({ id, type, data, selected }: NodeProps<BNode>) => {
+export const Box = memo(({ id, type, data, selected, width }: NodeProps<BNode>) => {
   const isProject = type === 'project', over = useBoard((s) => s.dropOn === id), locked = useBoard((s) => s.readOnly || s.view !== 'boxes')
   const slot = useBoard((s) => (s.held?.slot?.id === id ? `slot-${s.held.slot.end}` : s.held?.slot !== undefined && s.held.lead === id ? 'lifted' : ''))
   const zoom = useViewportStore(zoomOf), empty = useBoard((s) => isProject && !s.nodes.some((n) => n.parentId === id))
@@ -66,7 +70,7 @@ export const Box = memo(({ id, type, data, selected }: NodeProps<BNode>) => {
         {data.guide.columns.map((c, i) => <div key={i} className="column" style={{ left: c.x, width: c.w, bottom: data.guide!.band ? `calc(100% - ${data.guide!.band.y}px)` : 0 }}><b>{c.name}</b></div>)}
         {data.guide.band && <div className="band" style={{ top: data.guide.band.y }}><b>{data.guide.band.name}</b></div>}
       </div>}
-      <div className="boxhead">{!isProject && <AreaIcon id={data.kind} />}<span>{data.label}</span></div>
+      <div className="boxhead">{!isProject && <AreaIcon id={data.kind} />}<span>{data.label}</span><HeadPins data={data} width={width} /></div>
       {empty && <p className="hint">Drag components here from the left, or from another project.</p>}
     </div>
   )

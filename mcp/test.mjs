@@ -52,7 +52,7 @@ async function startFake({ windows = 1 } = {}) {
     fake.to.push(board);
     const ok = (result) => ws.send(JSON.stringify({ id, ok: true, result }));
     const fail = (code, error) => ws.send(JSON.stringify({ id, ok: false, code, error }));
-    if (!fake.windows || !fake.boards.includes(board)) return fail('no_window', 'No app window is open.');
+    if (!fake.windows || (!fake.boards.includes(board) && cmd !== 'list_kinds')) return fail('no_window', 'No app window is open.');
     if (cmd === 'add_component') return ok({ id: 'c1' });
     if (cmd === 'screenshot') return ok({ png: PNG, width: 1, height: 1 });
     if (cmd === 'update') return fail('not_found', 'There is nothing with the id "gone".');
@@ -141,7 +141,7 @@ await test('lists every tool, with annotations', async () => {
   const { tools } = await client.listTools();
   assert.deepEqual(
     tools.map((t) => t.name).sort(),
-    ('open_app get_board list_kinds add_component add_area add_project update move new_project_from add_library move_project take_place connect update_connection remove focus set_view get_steps set_steps show_steps say ' +
+    ('open_app get_board list_kinds add_note edit_note add_many tidy add_component add_area add_project update move new_project_from add_library move_project take_place connect update_connection remove focus set_view get_steps set_steps show_steps say ' +
       'undo redo screenshot list_files use_boards new_file save_version list_versions put_back_project restore_version').split(' ').sort(),
   );
   const get = (name) => tools.find((t) => t.name === name);
@@ -157,6 +157,11 @@ await test('a folder without a board does nothing until the user chose one', asy
   assert.equal(result.isError, true);
   assert.match(result.text, /no board yet/);
   assert.match(result.text, /some-project/);
+  assert.equal(fake.received.length, 0);
+  assert.ok(!(await call('list_kinds')).isError, 'the kinds do not depend on a board');
+  assert.equal(fake.received.pop().cmd, 'list_kinds');
+  assert.equal(fake.to.pop(), undefined);
+  assert.equal((await call('add_note', { on: 'c1', kind: 'cost', text: 'x'.repeat(61) })).isError, true, 'notes stay short');
   assert.equal(fake.received.length, 0);
   assert.equal((await call('use_boards', { names: ['Nope'] })).isError, true);
   assert.deepEqual(JSON.parse((await call('use_boards', { names: ['shop'] })).text).boards, ['Shop']);

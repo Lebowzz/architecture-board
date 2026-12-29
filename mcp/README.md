@@ -41,12 +41,15 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | `get_board` | Reads the projects, areas, components and connections |
 | `list_kinds` | Lists the kinds of components and areas |
 | `add_component`, `add_area`, `add_project` | Add something to the board |
+| `add_many` | Adds many components and connections in one call, as one step to undo |
+| `add_note`, `edit_note` | Write, change or remove a short note, such as a cost or a decision |
 | `update` | Changes a component, area or project |
 | `move` | Moves or copies things into another box, alone or with everything that follows them |
 | `move_project` | Changes the order of the projects |
 | `add_library` | Adds a ready-made architecture, such as LangGraph or LlamaIndex, as a new project |
 | `new_project_from` | Starts a new project from another one, with everything or only its structure |
 | `connect`, `update_connection` | Draw or change a connection |
+| `tidy` | Puts everything in Boxes neatly next to each other |
 | `remove` | Deletes things; a box takes its contents along |
 | `take_place` | Puts one component in the place of another, with its connections |
 | `focus` | Moves your view to certain things |
@@ -54,7 +57,7 @@ If you keep your boards in another folder with `ARCHBOARD_HOME`, set the same va
 | `get_steps`, `set_steps`, `show_steps` | Read, write or open the steps inside a component |
 | `say` | Shows a message beside Claude's cursor |
 | `undo`, `redo` | Step back or forward |
-| `screenshot` | Takes a picture of the board |
+| `screenshot` | Takes a picture of the board, of one project, or of a few components up close |
 | `list_files` | Lists the boards of this folder, and the names of the others |
 | `use_boards` | Chooses which boards this folder, or only this session, works with |
 | `new_file` | Makes a new board for this folder |

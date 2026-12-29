@@ -153,7 +153,8 @@ function controller(ws, name) {
 /** Each command goes to a window that shows its board. Each window does one at a time, so one board never waits for another. */
 async function run(m, by) {
   const names = new Set(windows.flatMap((w) => w.board?.toLowerCase() ?? []))
-  if (m.board === undefined && names.size > 1) return { ok: false, code: 'bad_args', error: 'Several boards are open, and this Claude session does not say which one it means. Restart the session, or reconnect architecture-board with /mcp.' }
+  // What kinds exist does not depend on the board.
+  if (m.board === undefined && names.size > 1 && m.cmd !== 'list_kinds') return { ok: false, code: 'bad_args', error: 'Several boards are open, and this Claude session does not say which one it means. Restart the session, or reconnect architecture-board with /mcp.' }
   const open = windows.filter((w) => m.board === undefined || w.board?.toLowerCase() === String(m.board).toLowerCase())
   // Windows that show one project come after those with the whole board, unless what is asked is in one of them.
   const words = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(words) : []), about = open.some((w) => w.has) ? words(m.args).filter((x) => open.some((w) => w.has?.has(x))) : []

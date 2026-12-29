@@ -34,9 +34,9 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 
 | cmd | args | result |
 |---|---|---|
-| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color}], areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,status,pattern,importance,steps,in,project,from}], connections:[{id,from,to,label,dashed}] }` |
+| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color}], areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,short_notes:[{id,kind,text}],status,pattern,importance,steps,in,project,from}], connections:[{id,from,to,label,dashed}] }` |
 | `list_kinds` | | `{ components:[{kind,name,category,hint}], areas:[{kind,name,hint}], patterns:[{pattern,name,hint}] }` |
-| `add_component` | `kind, name, detail?, notes?, status?, pattern?, importance?, in?` (box id) | `{ id }` |
+| `add_component` | `kind, name, detail?, notes?, status?, pattern?, importance?, in?` (box id) | `{ id, name, kind }` |
 | `add_area` | `kind, name, in?` | `{ id }` |
 | `add_project` | `name, color?` (`#rrggbb`) | `{ id }` |
 | `update` | `id, name?, detail?, notes?, status?, pattern?, importance?, kind?, color?` | `{ id }` |
@@ -44,7 +44,11 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 | `move_project` | `id`, `before?` (projects; without it, last) | `{ order }` |
 | `add_library` | `library` (from `list_kinds`), `name?` | `{ id }` (project) |
 | `new_project_from` | `id` (project), `name?, structure_only?` | `{ id }` |
-| `connect` | `from, to, label?, dashed?` | `{ id }` |
+| `add_many` | `projects?, areas?, components?, connections?`: lists with the arguments of the single commands, `ref` for a name of your own, `short_notes?:[{kind,text}]`; `in`, `from` and `to` take a ref or an id | `{ made:[{ref,id,name,kind}], connections:[{id,from,to}] }`. All or nothing, one step to undo |
+| `add_note` | `on` (id), `kind` (`cost`, `decision`, `risk`, `question`, `note`), `text` (up to 60 characters; at most 4 on one thing) | `{ note, on, all }` |
+| `edit_note` | `on`, `note` (id), `kind?`, `text?` (empty removes it) | `{ on, all }` |
+| `tidy` | `project?` | `{}` (arranges the boxes view) |
+| `connect` | `from, to, label?, dashed?` | `{ id, from, to }` (each end with id, name and kind) |
 | `update_connection` | `id, label?, dashed?, flip?` | `{ id }` |
 | `remove` | `join?` (one component: connects what was around it), `ids[]` (components, boxes or connections; a box takes its contents along) | `{ removed }` |
 | `take_place` | `id`, `of` (components of one project; `of` is removed) | `{ id, connections }` |
@@ -55,7 +59,7 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 | `show_steps` | `id?` (none closes it) | `{ id }` |
 | `say` | `text` (shown beside the cursor) | `{}` |
 | `undo`, `redo` | | `{ done: boolean }` |
-| `screenshot` | `project?` (id) | `{ png: "<base64>", width, height }` |
+| `screenshot` | `project?` (id) or `ids?[]` (only these, enlarged) | `{ png: "<base64>", width, height }` |
 | `list_files` | | `{ current, folder, files:[{name,modified}] }` |
 | `open_file` | `name` | `{ name }` |
 | `new_file` | `name, example?` (boolean) | `{ name }` |

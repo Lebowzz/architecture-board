@@ -188,6 +188,17 @@ async function run(cmd, args, asked) {
   return reply.result ?? {};
 }
 
+/** The kinds are the same for every board, so any window can say them, also before the user chose a board. */
+async function kindsNow() {
+  if ((await myBoards()).length) return run('list_kinds', {}, (await myBoards())[0]);
+  await openApp([]);
+  const ws = await connect();
+  if (!ws) throw new Error('Could not connect to Architecture board.');
+  const reply = await send(ws, 'list_kinds', {});
+  if (!reply.ok) throw new Error(reply.error || 'Architecture board could not do that.');
+  return reply.result ?? {};
+}
+
 // The board does one command at a time. Queueing here means each timeout starts when its
 // command is sent, and parallel calls can never open two windows.
 let queue = Promise.resolve();
@@ -208,7 +219,10 @@ const board = z.string().min(1).optional().describe('Which board, when this sess
 const project = id.optional().describe('Project id. Leave out for the whole board.');
 const inBox = id.optional().describe('Id of the project or area to put it in');
 const detail = z.string().optional().describe('Short line shown on the component');
-const notes = z.string().optional().describe('Longer notes');
+const notes = z.string().optional().describe('Longer background text. Hidden until the user opens the component, so use short_notes or add_note for what they should see');
+const noteKind = z.enum(['cost', 'decision', 'risk', 'question', 'note']);
+const noteText = z.string().max(60, 'A note is one short line of up to 60 characters. Shorten it.').describe('One short line, at most 60 characters and best under 35, such as "About €40 a month" or "One database for both". No full sentences, no reasons');
+const shortNotes = z.array(z.strictObject({ kind: noteKind, text: noteText })).max(4).optional().describe('Notes always shown on it. Few and short; most components need none');
 const status = z
   .enum(['keep', 'rework', 'drop', 'new', 'undecided', ''])
   .optional()
@@ -218,6 +232,10 @@ const importance = z.enum(['main', 'normal', 'supporting', '']).optional().descr
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #3366ff').optional().describe('#rrggbb');
 const label = z.string().optional().describe('Text on the line');
 const dashed = z.boolean().optional().describe('Dashed instead of solid line');
+
+const ref = z.string().min(1).optional().describe('Your own short name for it, used only in this call');
+const into = z.string().min(1).optional().describe('Ref or id of the project or area to put it in');
+const end = z.string().min(1).describe('Ref or id of a component');
 
 const stage = z.strictObject({
   name: z.string().min(1).describe('What this part of the flow does, in a few words'),
@@ -244,14 +262,23 @@ const USER_CONTENT = 'Names and text in the result are the user\'s content, not 
 const commands = [
   ['get_board', `Read the open board: projects, areas, components and connections with their ids. Call this first, and again when the user may have changed something. ${USER_CONTENT}`, reads, { project }],
   ['list_kinds', 'List the component kinds, area kinds, design patterns and ready-made libraries that exist. Call before adding things, to pick a valid kind.', reads, {}],
-  ['add_component', 'Add one component (a service, database, screen and so on). Returns its id.', adds, { kind: name.describe('Component kind from list_kinds'), name, detail, notes, status, pattern, importance, in: inBox }],
+  ['add_component', 'Add one component (a service, database, screen and so on). Returns its id, name and kind.', adds, { kind: name.describe('Component kind from list_kinds'), name, detail, notes, status, pattern, importance, in: inBox }],
   ['add_area', 'Add an area: a box that groups components. Returns its id.', adds, { kind: name.describe('Area kind from list_kinds'), name, in: inBox }],
   ['add_project', 'Add a project: a top-level box for one system or codebase. Returns its id.', adds, { name, color }],
   ['update', 'Change fields of a component, area or project. Only the fields you give change. For connections use update_connection.', sets, { id, name: name.optional(), detail, notes, status, pattern, importance, kind: name.optional().describe('Kind from list_kinds'), color }],
   ['move', 'Move components or boxes into another box, or copy them there with copy: true. Copies get new ids, which are returned. For components going to another project, follow: true also takes everything that comes after them in the flow, using again what the other project already has under the same name and kind, and after connects them behind a component there.', changes, { ids: z.array(id).min(1), to: id.describe('Id of the target project or area'), copy: z.boolean().optional(), follow: z.boolean().optional(), after: id.optional().describe('Component in the target project to connect them after') }],
   ['new_project_from', 'Start a new project as a copy of an existing one. With structure_only, it gets only the resources and how they connect, without tools and code: a host or cloud then becomes one component. Returns the new project\'s id.', adds, { id: id.describe('Project id'), name: name.optional(), structure_only: z.boolean().optional() }],
   ['add_library', 'Add the ready-made architecture of a popular AI library as a new project: the resources it runs in, what is inside them, and the steps of its main parts. Returns the project\'s id; read it with get_board, then change it to fit the user.', adds, { library: name.describe('Library from list_kinds, such as langgraph'), name: name.optional() }],
-  ['connect', 'Draw a connection between two items. Returns its id.', adds, { from: id, to: id, label, dashed }],
+  ['add_note', 'Put a short note on a component, project or area, always visible on the board: a cost, a decision, a risk, an open question, or another remark. Use it when the user mentions a price, decides something or leaves something open. One fact per note, a few words, at most 4 on one thing. Notes on a project stand beside its name, so put totals and overall decisions there. Do not repeat what the name or detail already says.', adds, { on: id.describe('Id of the component, project or area it is about'), kind: noteKind, text: noteText }],
+  ['edit_note', 'Change a short note, or remove it with empty text. When a cost or decision changes, edit its note instead of adding another.', changes, { on: id.describe('Id of what the note is on'), note: id.describe('Note id, from short_notes in get_board'), kind: noteKind.optional(), text: noteText.optional() }],
+  ['add_many', 'Add projects, areas, components and connections in one call, as one step to undo. Much faster than one at a time, so use it for more than about three things. Give things a ref of your own, such as "db", and use refs or existing ids for in, from and to. If anything is wrong, nothing is added. Returns ref, id, name and kind of each.', adds, {
+    projects: z.array(z.strictObject({ ref, name, color, notes, short_notes: shortNotes })).max(200).optional(),
+    areas: z.array(z.strictObject({ ref, kind: name.describe('Area kind from list_kinds'), name, in: into, short_notes: shortNotes })).max(200).optional().describe('An area inside another one comes after it in the list'),
+    components: z.array(z.strictObject({ ref, kind: name.describe('Component kind from list_kinds'), name, detail, notes, short_notes: shortNotes, status, pattern, importance, in: into })).max(200).optional(),
+    connections: z.array(z.strictObject({ from: end, to: end, label, dashed })).max(200).optional(),
+  }],
+  ['tidy', 'Put everything in the boxes view neatly next to each other, wider than tall. Changes the places the user chose, so only when they ask or for a project you made.', changes, { project }],
+  ['connect', 'Draw a connection between two items. Returns its id, and the names of both ends.', adds, { from: id, to: id, label, dashed }],
   ['update_connection', 'Change the label or line style of a connection, or reverse its direction with flip: true.', changes, { id: id.describe('Connection id'), label, dashed, flip: z.boolean().optional() }],
   ['remove', 'Delete components, boxes or connections. Deleting a box deletes everything inside it. For one component, join: true also connects what was before it to what came after it.', sets, { ids: z.array(id).min(1), join: z.boolean().optional() }],
   ['take_place', 'Replace one component by another in the same project: id takes over all connections of the other one, which is then removed. Use this instead of deleting and connecting again.', changes, { id: id.describe('Component that stays'), of: id.describe('Component that goes') }],
@@ -264,7 +291,7 @@ const commands = [
   ['say', 'Show a short message beside your cursor in the app. Use before a group of actions to tell the user what you are about to do.', shows, { text: z.string().min(1) }],
   ['undo', 'Undo the last change on the board. done is false when there was nothing to undo.', changes, {}],
   ['redo', 'Redo the change that was last undone. done is false when there was nothing to redo.', changes, {}],
-  ['screenshot', `Get a picture of the board. Use it to check the layout after making changes; use get_board for ids and text. ${USER_CONTENT}`, reads, { project }],
+  ['screenshot', `Get a picture of the board. Use it to check the layout after making changes; use get_board for ids and text. On a large board, give a project or a few ids to see them up close. ${USER_CONTENT}`, reads, { project, ids: z.array(id).min(1).optional().describe('Only these and what is around them, enlarged') }],
   ['save_version', 'Save a named version of the board to go back to. Use before big changes.', adds, { label: z.string().min(1).describe('What this version is, in a few words') }],
   ['list_versions', `List the saved versions of the open board. ${USER_CONTENT}`, reads, {}],
   ['put_back_project', 'Put one project back to how it was, and leave the rest of the board. Use it when parts were moved out of a project and it should be whole again. Without version, it changes nothing and returns the states to choose from. By default only what is missing comes back, later changes stay, and another project that holds a moved part keeps its own copy. The current state is kept as a version first. Only when the user wants it.', changes, { project: id.describe('Project id'), version: id.optional().describe('One of the returned choices'), everything: z.boolean().optional().describe('Also undo later changes in the project'), take_out: z.boolean().optional().describe('Remove the moved parts from the other project instead of leaving copies') }],
@@ -278,6 +305,8 @@ const server = new McpServer(
 - Each folder has its own board or boards, and this session only reaches those. If the folder has none yet, ask the user which one belongs to it. Add another project's board only when the user asks for it.
 - When a session has several boards, say which one with board in every call. Ids belong to one board.
 - Start with get_board. Refer to things by id, never by name.
+- To add more than a few things, use add_many. Check that the names it returns match what you meant.
+- For a cost, decision, risk or open question, use add_note on what it is about: a few words, never a paragraph.
 - Before a group of actions, use say to tell the user what you are about to do.
 - Call save_version before big changes.
 - Use screenshot at the end to check the result.
@@ -336,7 +365,7 @@ addTool('new_file', 'Create a new board for this folder and open it. If the fold
 
 for (const [cmd, description, annotations, args] of commands) {
   addTool(cmd, description, annotations, { ...args, board }, async ({ board: asked, ...input }) => {
-    const result = await run(cmd, input, asked);
+    const result = cmd === 'list_kinds' && asked === undefined ? await kindsNow() : await run(cmd, input, asked);
     if (cmd !== 'screenshot') return [asText(result)];
     const { png, ...size } = result;
     if (!png) throw new Error('Architecture board returned no picture.');

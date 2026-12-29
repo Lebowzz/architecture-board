@@ -61,7 +61,7 @@ fieldset { margin-top: 14px } .mode { margin: 0 }
 .part .shape { position: absolute; inset: 0; width: 100%; height: 100% }
 .part:hover .shape { filter: brightness(1.04) } .part.on .shape { filter: drop-shadow(0 0 0 #2f7bff) drop-shadow(0 0 5px #2f7bff) }
 .words { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; line-height: 1.12; overflow: hidden }
-.words b { font-size: var(--near); font-weight: 700; letter-spacing: -.01em } .words small { color: #323c42; font-size: 12px; line-height: 1.15; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.words b { font-size: var(--near); font-weight: 700; letter-spacing: -.01em } .words small { color: #323c42; font-size: var(--small, 12px); line-height: 1.15; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: var(--rows, 2); -webkit-box-orient: vertical; overflow: hidden }
 .far:not(.shooting) .words small, .far:not(.shooting) .linklabel, .far:not(.shooting) .from { display: none } .far:not(.shooting) .words b { font-size: var(--far) }
 .dim { opacity: .16 } .dropped .shape, .dropped .words { opacity: .42 } .dropped .words b { text-decoration: line-through }
 .s-keep { --s: #0b7a53 } .s-rework { --s: #1f5fc4 } .s-drop { --s: #b3171f } .s-new { --s: #7a35c9 } .s-undecided { --s: #7c5a00 }

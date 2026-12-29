@@ -5,6 +5,8 @@ import { make, type BEdge, type BNode, type Board } from './store'
 /** What runs inside a resource. It is left out, and the resource it runs in stands for it. */
 const code = new Set(['tool', 'function', 'rule', 'licence', 'workflow', 'timer', 'prompt', 'note', 'decision'])
 const runs = new Set(['mcp', 'server', 'container', 'webapp'])
+/** Runs by itself, so beside servers in the same place it counts as one of them. */
+const alone = new Set(['timer', 'workflow'])
 export type Structure = Board & {
   /** For what stands for others: the parts it stands for, with itself when it is a part */
   stands: Map<string, string[]>
@@ -19,10 +21,10 @@ export function structure({ nodes, edges }: Board): Structure {
     let to: string | undefined = n.id
     if (code.has(n.data.kind)) {
       const area = by.get(n.parentId ?? '')
-      // A host with one server in it is that server. Other hosts and clouds are drawn as one resource. A plain group is not one.
-      const inside = area?.type === 'area' && area.data.kind === 'host' ? nodes.filter((m) => m.parentId === area.id && runs.has(m.data.kind)) : []
-      to = inside.length === 1 ? inside[0].id : area?.type === 'area' && ['host', 'cloud'].includes(area.data.kind) ? area.id : undefined
-      if (to) stands.set(to, [...(stands.get(to) ?? (to === area?.id ? [] : [to])), n.id])
+      // A host or cloud is drawn as one resource, or as what runs in it, never both. With one server in it, it is that server.
+      const place = area?.type === 'area' && ['host', 'cloud'].includes(area.data.kind), inside = place ? nodes.filter((m) => m.parentId === area.id && runs.has(m.data.kind)) : []
+      to = inside.length === 1 ? inside[0].id : inside.length ? (alone.has(n.data.kind) ? n.id : undefined) : place ? area.id : undefined
+      if (to && to !== n.id) stands.set(to, [...(stands.get(to) ?? (to === area?.id ? [] : [to])), n.id])
     }
     rep.set(n.id, to)
   }

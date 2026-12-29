@@ -1,6 +1,7 @@
 // The Flow view: every project as a row of steps, from what starts things on the left to what comes last on the right.
 // It is worked out from the connections. The places saved on the board are not touched.
 import dagre from '@dagrejs/dagre'
+import { pinsTall } from './fit'
 import { H, W } from './kinds'
 import { bent, type P } from './lines'
 import { make, withInside } from './store'
@@ -27,13 +28,20 @@ const DATA = 8, OUTSIDE = 9
 function roleOf({ kind, pattern }: Data): number {
   if (pattern === 'adapter' || pattern === 'gateway') return 6
   if (pattern === 'policy' || ['rule', 'licence', 'identity', 'vault'].includes(kind)) return 3
-  if (kind === 'external') return OUTSIDE
+  if (kind === 'external' || kind === 'outsideapi') return OUTSIDE
   if (['db', 'table', 'blob', 'file', 'cache', 'vector'].includes(kind)) return DATA
   if (['person', 'team'].includes(kind)) return 0
   if (['agent', 'webapp', 'email', 'gateway', 'mcp'].includes(kind)) return 1
   if (kind === 'tool') return 2
   if (['model', 'prompt'].includes(kind)) return 4
   return ['note', 'decision'].includes(kind) ? 7 : 5
+}
+
+/** “Logic” covers a lot, so a column with one sort of it says which. */
+const sorts: Record<string, string> = { workflow: 'Workflows', timer: 'Timer jobs', container: 'Services', server: 'Services', function: 'Code', api: 'APIs', queue: 'Messages', topic: 'Messages', monitor: 'Operations', registry: 'Operations', dataflow: 'Pipelines' }
+function columnName(role: string, parts: Data[]) {
+  const all = new Set(parts.map((d) => sorts[d.kind]))
+  return role === 'Logic' && all.size === 1 ? [...all][0] ?? role : role
 }
 
 export const roleName = (d: Data) => roles[roleOf(d)]
@@ -85,9 +93,23 @@ function columnsOf(parts: BNode[], edges: BEdge[], gone: Map<string, number>) {
   return out
 }
 
-function lane(parts: BNode[], all: BEdge[]): Lane {
+/** A loose note or decision that hangs on something stands right below it, and is no step of the flow. */
+function docksOf(parts: BNode[], all: BEdge[]) {
+  const loose = new Set(parts.filter((n) => ['note', 'decision'].includes(n.data.kind)).map((n) => n.id)), out = new Map<string, string>()
+  for (const n of parts) {
+    if (!loose.has(n.id) || (n.data.kind === 'decision' && all.some((e) => e.source === n.id) && all.some((e) => e.target === n.id))) continue
+    const host = all.filter((e) => e.source === n.id || e.target === n.id).map((e) => (e.source === n.id ? e.target : e.source)).find((id) => !loose.has(id))
+    if (host) out.set(n.id, host)
+  }
+  return out
+}
+
+function lane(every: BNode[], links: BEdge[]): Lane {
+  const docks = docksOf(every, links), parts = every.filter((n) => !docks.has(n.id)), all = links.filter((e) => !docks.has(e.source) && !docks.has(e.target))
   const at = new Map<string, P>(), routes = new Map<string, Route>(), guide: Guide = { columns: [] }
-  const k = new Map(parts.map((n) => [n.id, scale[levelOf(n.data)]])), wide = (id: string) => W * k.get(id)!, high = (id: string) => H * k.get(id)!
+  const k = new Map(every.map((n) => [n.id, scale[levelOf(n.data)]])), by = new Map(every.map((n) => [n.id, n.data])), wide = (id: string) => W * k.get(id)!, high = (id: string) => H * k.get(id)!
+  // The room below a part: for its labels, its short notes and the loose notes that hang on it.
+  const own = (id: string) => Math.max(UNDER / 2, (pinsTall(by.get(id)!) + 6) * k.get(id)!), hangs = (id: string) => [...docks].filter((d) => d[1] === id).map((d) => d[0]), under = (id: string) => own(id) + hangs(id).reduce((t, d) => t + high(d) + own(d) + 6, 0)
   // Supporting parts, and parts without connections, stand in a strip below, unless the flow passes through them.
   const has = (id: string, end: 'source' | 'target') => all.some((e) => e[end] === id)
   const side = new Set(parts.filter((n) => { const i = has(n.id, 'target'), o = has(n.id, 'source'); return levelOf(n.data) === 'minor' ? !(i && o) : !i && !o }).map((n) => n.id))
@@ -115,7 +137,7 @@ function lane(parts: BNode[], all: BEdge[]): Lane {
     const ranker = (x: any) => { for (const id of x.nodes()) x.node(id).rank = 2 * (column.get(id) ?? 0) }
     g.setGraph({ rankdir: 'LR', nodesep: 16, edgesep: 14, ranksep: SEP, marginx: SIDE, marginy: TOP, ranker: ranker as any })
     g.setDefaultEdgeLabel(() => ({}))
-    for (const n of core) g.setNode(n.id, { width: wide(n.id), height: high(n.id) + UNDER })
+    for (const n of core) g.setNode(n.id, { width: wide(n.id), height: high(n.id) + UNDER / 2 + under(n.id) })
     for (const e of order) {
       const label = e.data?.label, [a, b] = lead(e)
       g.setEdge(a, b, { width: label ? label.length * 6.5 + 14 : 0, height: label ? 18 : 0, labelpos: 'c', weight: e.data?.dashed ? 1 : 2 }, e.id)
@@ -123,8 +145,8 @@ function lane(parts: BNode[], all: BEdge[]): Lane {
     dagre.layout(g)
     const size = g.graph() as { width?: number; height?: number }
     w = size.width ?? 0; h = (size.height ?? 0) - TOP + 24
-    for (const id of g.nodes()) { const n = g.node(id) as P; at.set(id, { x: n.x - wide(id) / 2, y: n.y - high(id) / 2 }) }
-    for (const c of columns) { const l = Math.min(...c.ids.map((id) => at.get(id)!.x)); spans.push({ l, r: Math.max(...c.ids.map((id) => at.get(id)!.x + wide(id))), name: c.name }) }
+    for (const id of g.nodes()) { const n = g.node(id) as P; at.set(id, { x: n.x - wide(id) / 2, y: n.y - (high(id) + under(id) - UNDER / 2) / 2 }) }
+    for (const c of columns) { const l = Math.min(...c.ids.map((id) => at.get(id)!.x)); spans.push({ l, r: Math.max(...c.ids.map((id) => at.get(id)!.x + wide(id))), name: columnName(c.name, c.ids.map((id) => by.get(id)!)) }) }
     for (const e of edges) {
       const isBack = back.has(e.id), [a, b] = lead(e)
       const r = g.edge({ v: a, w: b, name: e.id }) as { points: P[]; x?: number; y?: number }
@@ -152,7 +174,7 @@ function lane(parts: BNode[], all: BEdge[]): Lane {
     const used = want.filter((x) => users(x.id).length).map((x) => x.id), bus = (id: string) => h + 12 + Math.max(0, used.indexOf(id)) * 8
     const y0 = h + 12 + used.length * 8, need = [...side].reduce((t, id) => t + wide(id) + 36, 0)
     let x = SIDE, rest = need
-    for (const s of want) { x = Math.max(x, Math.min(s.x, Math.max(w, need + SIDE) - SIDE - rest)); at.set(s.id, { x, y: y0 + 52 }); x += wide(s.id) + 36; rest -= wide(s.id) + 36 }
+    for (const s of want) { x = Math.max(x, Math.min(s.x === Infinity ? 0 : s.x, Math.max(w, need + SIDE) - SIDE - rest)); at.set(s.id, { x, y: y0 + 52 }); x += wide(s.id) + 36; rest -= wide(s.id) + 36 }
     w = Math.max(w, x + SIDE - 36)
     for (const e of links) {
       const out = side.has(e.target), id = out ? e.target : e.source, other = out ? e.source : e.target, p = at.get(id)!, o = at.get(other)!, mid = p.x + wide(id) / 2, y = bus(id), n = Math.max(0, used.indexOf(id))
@@ -168,8 +190,22 @@ function lane(parts: BNode[], all: BEdge[]): Lane {
     }
     const loose = [...side].some((id) => !has(id, 'source') && !has(id, 'target'))
     guide.band = { y: y0, name: used.length ? (loose ? 'Supporting, or not connected' : 'Supporting') : 'Not connected' }
-    h = y0 + 52 + Math.max(...[...side].map(high)) + UNDER - 8
+    h = y0 + 52 + Math.max(...[...side].map((id) => high(id) + under(id))) + UNDER / 2 - 8
   }
+  for (const host of new Set(docks.values())) {
+    const p = at.get(host)!; let y = p.y + high(host) + own(host) + 6
+    for (const d of hangs(host)) { at.set(d, { x: p.x + (wide(host) - wide(d)) / 2, y }); y += high(d) + own(d) + 6 }
+  }
+  for (const e of links) {
+    const d = docks.has(e.source) ? e.source : docks.has(e.target) ? e.target : undefined
+    if (!d) continue
+    const other = d === e.source ? e.target : e.source, p = at.get(d)!, o = at.get(other)!, home = docks.get(d) === other
+    // A short line up to what it hangs on, and a quiet curve to anything else it is about.
+    const right = o.x > p.x, a = home ? { x: p.x + 16, y: p.y } : { x: right ? p.x + wide(d) : p.x, y: p.y + high(d) / 2 }, b = home ? { x: p.x + 16, y: o.y + high(other) } : { x: right ? o.x : o.x + wide(other), y: o.y + high(other) / 2 }
+    const [s, t] = d === e.source ? [a, b] : [b, a], m = (s.x + t.x) / 2
+    routes.set(e.id, { d: home ? `M${s.x} ${s.y}L${t.x} ${t.y}` : `M${s.x} ${s.y}C${m} ${s.y} ${m} ${t.y} ${t.x} ${t.y}`, x: m, y: (s.y + t.y) / 2, tx: t.x, ty: t.y, turn: home ? (t.y > s.y ? 90 : -90) : t.x > s.x ? 0 : 180, quiet: true })
+  }
+  for (const d of docks.keys()) side.add(d)
   return { w, h, at, routes, side, guide }
 }
 
@@ -178,11 +214,11 @@ function arrange({ nodes, edges }: Board, across: boolean) {
   const at = new Map<string, P>(), boxes = new Map<string, P & { w: number; h: number }>(), routes = new Map<string, Route>(), side = new Set<string>(), guides = new Map<string, Guide>()
   const rows = [...inOrder(nodes).map((n) => n.id), undefined]
   const lanes = rows.map((id) => lane(nodes.filter((n) => n.type === 'part' && home.get(n.id) === id), edges.filter((e) => e.source !== e.target && home.get(e.source) === id && home.get(e.target) === id && [e.source, e.target].every((x) => nodes.some((n) => n.id === x && !isBox(n))))))
-  // Of the same width below each other, and of the same height beside each other.
-  const wide = Math.max(900, ...lanes.map((l) => l.w)), tall = Math.max(200, ...lanes.map((l) => l.h))
+  // Beside each other, projects are of the same height. Below each other, each is as wide as it needs.
+  const tall = Math.max(200, ...lanes.map((l) => l.h))
   let x = 0, y = 0
   lanes.forEach((l, i) => {
-    const id = rows[i], h = id ? (across ? tall : Math.max(200, l.h)) : l.h, w = across ? Math.max(500, l.w) : wide
+    const id = rows[i], h = id ? (across ? tall : Math.max(200, l.h)) : l.h, w = Math.max(520, l.w)
     if (id) { boxes.set(id, { x, y, w, h }); guides.set(id, l.guide) }
     for (const s of l.side) side.add(s)
     for (const [k, p] of l.at) at.set(k, id ? p : { x: p.x + x, y: p.y + y })
@@ -197,7 +233,7 @@ let seen: { nodes?: BNode[]; edges?: BEdge[]; across?: boolean; out?: Board } = 
 function flowBoard(b: Board, across: boolean): Board {
   if (seen.out && seen.across === across && seen.nodes === b.nodes && seen.edges === b.edges) return seen.out
   // Selecting or renaming something must not work the whole order out again.
-  const k = JSON.stringify([across, b.nodes.map((n) => [n.id, n.type, n.parentId, n.type === 'project' && [n.position, n.data.order], n.data.kind, n.data.pattern, n.data.level, n.data.after]), b.edges.map((e) => [e.id, e.source, e.target, e.data?.label, e.data?.dashed])])
+  const k = JSON.stringify([across, b.nodes.map((n) => [n.id, n.type, n.parentId, n.type === 'project' && [n.position, n.data.order], n.data.kind, n.data.pattern, n.data.level, n.data.after, n.data.pins, !!n.data.from]), b.edges.map((e) => [e.id, e.source, e.target, e.data?.label, e.data?.dashed])])
   if (k !== key || !placed) { placed = arrange(b, across); key = k }
   const { at, boxes, routes, side, guides } = placed, into = new Set(b.edges.filter((e) => !routes.get(e.id)?.back).map((e) => e.target)), out = new Set(b.edges.map((e) => e.source))
   const nodes = b.nodes.flatMap((n): BNode[] => {

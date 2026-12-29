@@ -1,27 +1,25 @@
-import { toPng } from 'html-to-image'
+import { draw } from './draw'
+import { pinsTall } from './fit'
 import { opened, shown } from './flow'
 import { abs, size, useBoard } from './store'
 import { NOT_HERE, practising } from './practice/boundary'
 
 /** A picture of the whole board, or of one project, whatever is on screen right now. */
-export async function picture(projectId?: string, max = 3200) {
+export async function picture(projectId?: string, max = 3200, ids?: string[]) {
   const list = document.querySelector<HTMLElement>('.sheetof')
-  if (list && !projectId) {
+  if (list && !projectId && !ids) {
     const w = list.offsetWidth, h = list.offsetHeight, k = Math.min(1.5, max / w, max / h), width = Math.round(w * k), height = Math.round(h * k)
-    return { url: await toPng(list, { width, height, pixelRatio: 1, backgroundColor: getComputedStyle(document.querySelector('.services')!).backgroundColor, style: { margin: '0', width: `${w}px`, height: `${h}px`, transform: `scale(${k})`, transformOrigin: '0 0' } }), width, height }
+    return { url: await draw(list, { width, height, background: getComputedStyle(document.querySelector('.services')!).backgroundColor, style: { margin: '0', width: `${w}px`, height: `${h}px`, transform: `scale(${k})`, transformOrigin: '0 0' } }), width, height }
   }
-  const { nodes } = shown(), open = projectId ? undefined : opened(useBoard.getState())?.id, tops = nodes.filter((n) => (projectId || open ? n.id === (projectId ?? open) : !n.parentId))
-  if (!tops.length) throw new Error('There is nothing on the board to picture.')
-  const pad = 40, up = 110
-  const r = tops.map((n) => ({ ...abs(nodes, n), ...size(n) }))
+  const { nodes } = shown(), open = projectId ? undefined : opened(useBoard.getState())?.id, tops = nodes.filter((n) => (ids ? ids.includes(n.id) : projectId || open ? n.id === (projectId ?? open) : !n.parentId))
+  if (!tops.length) throw new Error(ids ? 'None of these are in the view that is open now. Areas are only in boxes.' : 'There is nothing on the board to picture.')
+  const pad = 40, up = ids ? 60 : 110
+  const r = tops.map((n) => ({ ...abs(nodes, n), ...size(n) })).map((r, i) => (tops[i].type === 'part' ? { ...r, h: r.h + pinsTall(tops[i].data) * (tops[i].data.big ?? 1) } : { ...r, y: r.y - 40, h: r.h + 40 }))
   const x = Math.min(...r.map((n) => n.x)) - pad, y = Math.min(...r.map((n) => n.y)) - up
   const w = Math.max(...r.map((n) => n.x + n.w)) + pad - x, h = Math.max(...r.map((n) => n.y + n.h)) + pad - y
-  const k = Math.min(1.5, max / w, max / h), width = Math.round(w * k), height = Math.round(h * k)
+  const k = Math.min(ids ? 2 : 1.5, max / w, max / h), width = Math.round(w * k), height = Math.round(h * k)
   const view = document.querySelector<HTMLElement>('.react-flow__viewport')!, shell = document.querySelector<HTMLElement>('.stage')!
-  shell.classList.add('shooting')
-  try {
-    const url = await toPng(view, { width, height, pixelRatio: 1, backgroundColor: getComputedStyle(shell).backgroundColor, style: { width: `${width}px`, height: `${height}px`, transform: `translate(${-x * k}px, ${-y * k}px) scale(${k})` } })
-    return { url, width, height }
-  } finally { shell.classList.remove('shooting') }
+  const url = await draw(view, { width, height, background: getComputedStyle(shell).backgroundColor, extra: 'shooting', without: ['gliding'], style: { width: `${width}px`, height: `${height}px`, transform: `translate(${-x * k}px, ${-y * k}px) scale(${k})` } })
+  return { url, width, height }
 }
 export function download(url: string, name: string) { if (practising) throw new Error(NOT_HERE); const a = document.createElement('a'); a.href = url; a.download = name; a.click() }

@@ -500,6 +500,66 @@ const tests = {
     await page.locator('[data-service] th').getByRole('button', { name: 'Stock', exact: true }).click(); await page.locator('#d-name').waitFor(); assert.equal(await page.locator('#d-name').inputValue(), 'Stock')
     await page.waitForTimeout(400); assert.equal(JSON.stringify((await disk()).board), before, 'looking changes nothing')
   }, 'flow'),
+  'short notes: write, see, list, and keep them short': () => world(async ({ page, env, disk }) => {
+    const node = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), box = (id) => node(id).boundingBox(), pins = (f, name) => find(f, name)[0].data.pins?.map((p) => `${p.kind}: ${p.text}`)
+    await node('s5').click(); const under = await box('s7')
+    for (const [kind, text] of [['cost', 'About €40 a month'], ['decision', 'One database for all of the shop and the till']]) { await page.locator(`.details [data-note="${kind}"]`).click(); await page.fill('#new-note', text); await page.keyboard.press('Enter') }
+    await page.keyboard.press('Escape'); await saved(page); assert.deepEqual(pins(await disk(), 'Stock'), ['cost: About €40 a month', 'decision: One database for all of the shop and the till'])
+    // Nothing covers a note, and it covers nothing.
+    const clash = () => page.evaluate(() => { const r = (e) => e.getBoundingClientRect(), all = [...document.querySelectorAll('.react-flow__node-part')]; return all.flatMap((a) => { const p = a.querySelector('.pins'); if (!p) return []; const x = r(p); return all.filter((b) => { const y = r(b); return b !== a && x.left < y.right && x.right > y.left && x.top < y.bottom && x.bottom > y.top }).map((b) => b.textContent) }) })
+    await page.getByRole('button', { name: 'Shop today' }).first().click(); await page.waitForTimeout(800); assert.deepEqual(await clash(), [])
+    // Adding is one step to undo each, and typing in one is a single step.
+    await page.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } }); await page.keyboard.press('Control+z'); await saved(page); assert.equal(pins(await disk(), 'Stock').length, 1); await page.keyboard.press('Control+y')
+    await node('s5').click(); const line = page.locator('.noteline textarea').first(); await line.fill('About €55 a month'); await line.press('Enter'); await saved(page); assert.equal(pins(await disk(), 'Stock')[0], 'cost: About €55 a month')
+    assert.equal(await page.locator('#new-note').getAttribute('maxlength'), '60')
+    // The list goes to what a note is on, also in a project that is hidden.
+    await page.locator('[data-do="notes"]').click(); await page.locator('.notefilter button', { hasText: 'Costs 1' }).click(); assert.equal(await page.locator('.notelist li').count(), 1)
+    await page.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } }); await page.locator('.notelist button').click(); await page.waitForTimeout(600); assert.equal(await page.locator('.react-flow__node.selected').getAttribute('data-id'), 's5')
+    // Claude writes them too, and long ones are refused with what to do instead.
+    const c = await claude(env, 'shop', ['Example']), call = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }), t = r.content.find((x) => x.type === 'text')?.text; if (r.isError) throw new Error(t); return r.content.some((x) => x.type === 'image') ? r : JSON.parse(t) }
+    try {
+      const b = await call('get_board'), p = b.projects[0]; assert.equal(b.components.find((x) => x.id === 's5').short_notes.length, 2)
+      const put = await call('add_note', { on: p.id, kind: 'cost', text: '€300 a month in all' }); assert.equal(put.on.name, p.name); await page.locator('.react-flow__node-project .pins.beside', { hasText: '€300' }).waitFor()
+      await assert.rejects(call('add_note', { on: p.id, kind: 'cost', text: 'x'.repeat(61) }), /60/); await assert.rejects(call('add_note', { on: p.id, kind: 'cost', text: '€300 a month in all' }), /already says/)
+      for (const t of ['One', 'Two']) await call('add_note', { on: 's5', kind: 'note', text: t }); await assert.rejects(call('add_note', { on: 's5', kind: 'note', text: 'Three' }), /the most/)
+      assert.equal((await call('edit_note', { on: p.id, note: put.note, text: '€280 a month in all' })).all[0].text, '€280 a month in all'); assert.deepEqual((await call('edit_note', { on: p.id, note: put.note, text: '' })).all, [])
+    } finally { await c.close() }
+  }, 'flow'),
+  'many at once, tidy up, and pictures up close': () => world(async ({ page, env, disk }) => {
+    const c = await claude(env, 'shop', ['Example']), call = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }), t = r.content.filter((x) => x.type === 'text').at(-1)?.text; if (r.isError) throw new Error(t); return JSON.parse(t) }
+    try {
+      const before = same((await disk()).board), parts = [...Array(24)].map((_, i) => ({ ref: `c${i}`, kind: ['function', 'db', 'timer', 'outsideapi'][i % 4], name: `Part ${i}`, in: `a${i % 6}` })), links = parts.slice(1).map((p, i) => ({ from: `c${Math.floor(i / 2)}`, to: p.ref }))
+      const plan = { projects: [{ ref: 'p', name: 'Big one', short_notes: [{ kind: 'cost', text: '€90 a month' }] }], areas: [...Array(6)].map((_, i) => ({ ref: `a${i}`, kind: 'zone', name: `Group ${i}`, in: 'p' })), components: parts, connections: links }
+      // One mistake, and nothing is added.
+      await assert.rejects(call('add_many', { ...plan, connections: [...links, { from: 'c1', to: 'nope' }] }), /“nope”.*Nothing was added/); await saved(page); assert.equal(same((await disk()).board), before)
+      const r = await call('add_many', plan), id = (ref) => r.made.find((m) => m.ref === ref).id; assert.equal(r.made.length, 31); assert.deepEqual(r.made.find((m) => m.ref === 'c5'), { ref: 'c5', id: id('c5'), name: 'Part 5', kind: 'db' }); assert.equal(r.connections[0].from, 'Part 0')
+      await saved(page); let f = await disk(); const p = find(f, 'Big one')[0]; assert.ok(p.width > p.height * 1.1, `wider than tall: ${p.width} x ${p.height}`); assert.equal(projectOf(f, find(f, 'Part 7')[0]), 'Big one')
+      // Nothing in Boxes lies on top of something else.
+      const overlaps = (g) => g.board.nodes.flatMap((a) => g.board.nodes.filter((b) => a.id < b.id && a.parentId === b.parentId && a.position.x < b.position.x + b.width && b.position.x < a.position.x + a.width && a.position.y < b.position.y + b.height && b.position.y < a.position.y + a.height).map((b) => `${a.data.label} and ${b.data.label}`))
+      assert.deepEqual(overlaps(f), [])
+      await call('undo'); await saved(page); assert.equal(same((await disk()).board), before, 'one step to undo'); await call('redo')
+      // One at a time, a project also grows to the side.
+      const one = await call('add_project', { name: 'Step by step' }); for (let i = 0; i < 5; i++) await call('add_area', { kind: 'zone', name: `Side ${i}`, in: one.id }); await saved(page); f = await disk(); const q = find(f, 'Step by step')[0]; assert.ok(q.width > q.height, `${q.width} x ${q.height}`)
+      await call('tidy'); await saved(page); f = await disk(); assert.deepEqual(overlaps(f), []); assert.deepEqual(f.board.nodes.filter((n) => n.type === 'project').sort((a, b) => a.position.x - b.position.x).map((n) => n.data.label), ['Shop today', 'Shop next', 'Big one', 'Step by step'])
+      await call('set_view', { view: 'flow' }); const close = await call('screenshot', { ids: [id('c1')] }), all = await call('screenshot'); assert.ok(close.width < 700 && all.width > 700, `${close.width} and ${all.width}`)
+      await assert.rejects(call('screenshot', { ids: ['nope'] }), /nothing on the board/)
+    } finally { await c.close() }
+    // No name or short line runs out of its shape.
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.part')].flatMap((p) => { const w = p.querySelector('.words'), s = getComputedStyle(w), used = [...w.children].reduce((t, x) => t + x.offsetHeight + parseFloat(getComputedStyle(x).marginTop), 0); return used > w.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom) + 1.5 ? [p.textContent] : [] })), [])
+  }),
+  'a picture is right when the window never finishes a movement': () => world(async ({ page }) => {
+    // Behind other windows, a browser stops all movement. The cards then stayed where they came from, away from their lines.
+    const cdp = await page.context().newCDPSession(page); await cdp.send('Animation.enable'); await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 })
+    await page.locator('.react-flow__node[data-id="s7"]').click(); await page.keyboard.press('Delete'); await page.waitForTimeout(900)
+    const off = () => page.evaluate(() => [...document.querySelectorAll('.react-flow__node-part')].filter((e) => { const m = new DOMMatrix(getComputedStyle(e).transform), s = new DOMMatrix(e.style.transform); return Math.abs(m.e - s.e) + Math.abs(m.f - s.f) > 2 }).length)
+    assert.ok((await off()) > 0, 'the cards are stuck on screen, as they are in a window behind others')
+    const [stuck] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { document.querySelector('.menu').open = true; [...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Save as a picture').click() })])
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 }); await page.reload(); await page.locator('.part').first().waitFor(); await page.waitForTimeout(900)
+    const [right] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { document.querySelector('.menu').open = true; [...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Save as a picture').click() })])
+    const [a, b] = await Promise.all([stuck, right].map(async (d) => 'data:image/png;base64,' + (await readFile(await d.path())).toString('base64')))
+    const differ = await page.evaluate(async ([a, b]) => { const px = async (u) => { const i = new Image(); i.src = u; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return x.getImageData(0, 0, c.width, c.height).data }, [p, q] = [await px(a), await px(b)]; if (p.length !== q.length) return 1; let n = 0; for (let i = 0; i < p.length; i += 4) if (Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) > 60) n++; return n / (p.length / 4) }, [a, b])
+    assert.ok(differ < 0.004, `the pictures differ in ${(differ * 100).toFixed(2)}%`)
+  }, 'flow'),
   'Claude works on the board through the MCP': () => world(async ({ page, env, disk }) => {
     const c = await claude(env, 'shop', ['Example'])
     const call = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }), t = r.content.find((x) => x.type === 'text')?.text; if (r.isError) throw new Error(t); return t && !r.content.some((x) => x.type === 'image') ? JSON.parse(t) : r }

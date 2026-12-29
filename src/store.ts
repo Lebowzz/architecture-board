@@ -11,6 +11,7 @@ import { libraries, libraryBoard } from './libraries'
 import { joined, joins, keepOrder, takeOver } from './gap'
 import { putBack, type PutBack } from './putback'
 import { askedProject } from './panes'
+import { tidy } from './tidy'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -20,8 +21,18 @@ export const statuses: { id: Status; name: string }[] = [
 /** How much a part matters. Without one, the kind decides. */
 export type Level = 'main' | 'normal' | 'minor'
 export const levels: { id: Level; name: string }[] = [{ id: 'main', name: 'Main' }, { id: 'normal', name: 'Normal' }, { id: 'minor', name: 'Supporting' }]
+/** A short note on something: one line, always in sight. */
+export type PinKind = 'cost' | 'decision' | 'risk' | 'question' | 'note'
+export type Pin = { id: string; kind: PinKind; text: string }
+export const pinKinds: { id: PinKind; name: string; many: string }[] = [
+  { id: 'cost', name: 'Cost', many: 'Costs' }, { id: 'decision', name: 'Decision', many: 'Decisions' }, { id: 'risk', name: 'Risk', many: 'Risks' },
+  { id: 'question', name: 'Question', many: 'Questions' }, { id: 'note', name: 'Note', many: 'Other notes' },
+]
+/** Notes are for a glance, so they stay short and few. */
+export const PIN = 60, PINS = 4
 export type Data = {
-  kind: string; label: string; detail?: string; notes?: string; status?: Status; color?: string
+  kind: string; label: string; detail?: string; /** Background, shown only when opened */ notes?: string; status?: Status; color?: string
+  pins?: Pin[]
   /** Design pattern, one of patterns.tsx */
   pattern?: string
   level?: Level
@@ -119,9 +130,11 @@ function grow(nodes: BNode[], id?: string): BNode[] {
 
 export function freeSpot(nodes: BNode[], box: BNode, w: number, h: number): XYPosition {
   const kids = nodes.filter((n) => n.parentId === box.id), s = size(box)
-  for (let y = top(box); ; y += 20)
-    for (let x = 24; x === 24 || x + w <= s.w - GAP; x += 20)
-      if (!kids.some((k) => x < k.position.x + size(k).w + GAP && x + w + GAP > k.position.x && y < k.position.y + size(k).h + GAP && y + h + GAP > k.position.y)) return { x, y }
+  const free = (x: number, y: number) => !kids.some((k) => x < k.position.x + size(k).w + GAP && x + w + GAP > k.position.x && y < k.position.y + size(k).h + GAP && y + h + GAP > k.position.y)
+  const below = (() => { for (let y = top(box); ; y += 20) for (let x = 24; x === 24 || x + w <= s.w - GAP; x += 20) if (free(x, y)) return { x, y } })()
+  // When it is full, it grows to the side before it gets taller than a screen is.
+  if (below.y + h + GAP <= s.h || s.w >= 1.5 * (below.y + h + GAP)) return below
+  for (let x = 24; ; x += 20) for (let y = top(box); y === top(box) || y + h + GAP <= s.h; y += 20) if (free(x, y)) return { x, y }
 }
 
 /** Puts nodes into a box at given absolute positions, remembering the project they left. */
@@ -159,6 +172,12 @@ function clone(board: Board, ids: Set<string>, keepFrom = true): Board & { map: 
   }
 }
 
+function readPins(v: unknown): Pin[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const pins = v.filter((p) => typeof p?.id === 'string' && typeof p.text === 'string' && p.text.trim()).slice(0, PINS).map((p): Pin => ({ id: p.id, kind: pinKinds.find((k) => k.id === p.kind)?.id ?? 'note', text: p.text.slice(0, PIN) }))
+  return pins.length ? pins : undefined
+}
+
 /** Reads a saved or imported board, and refuses anything that is not one. */
 export function parseBoard(text: string): Board {
   const raw = JSON.parse(text)
@@ -173,7 +192,7 @@ export function parseBoard(text: string): Board {
     const kind = n.type === 'part' ? kindOf(d.kind).id : n.type === 'area' ? (areas.some((a) => a.id === d.kind) ? d.kind : 'zone') : 'project'
     const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined)
     const node = make(n.type, {
-      after: Array.isArray(d.after) && d.after.length ? d.after.filter((a: any) => typeof a?.id === 'string').slice(0, 200).map((a: any) => ({ id: a.id, via: str(a.via) })) : undefined, kind, order: n.type === 'project' && Number.isFinite(d.order) ? d.order : undefined, label: str(d.label) ?? 'Untitled', detail: str(d.detail), notes: str(d.notes), from: str(d.from), fromColor: hex(d.fromColor),
+      after: Array.isArray(d.after) && d.after.length ? d.after.filter((a: any) => typeof a?.id === 'string').slice(0, 200).map((a: any) => ({ id: a.id, via: str(a.via) })) : undefined, kind, order: n.type === 'project' && Number.isFinite(d.order) ? d.order : undefined, label: str(d.label) ?? 'Untitled', detail: str(d.detail), notes: str(d.notes), pins: readPins(d.pins), from: str(d.from), fromColor: hex(d.fromColor),
       color: hex(d.color) ?? (n.type === 'project' ? colors[0] : undefined), status: statuses.find((s) => s.id === d.status)?.id, pattern: n.type === 'part' ? patternOf(d.pattern)?.id : undefined, level: n.type === 'part' ? levels.find((l) => l.id === d.level)?.id : undefined, stages: n.type === 'part' && d.stages !== undefined ? readStages(d.stages) : undefined,
     }, { x: num(n.position?.x, 0), y: num(n.position?.y, 0) }, { id: n.id, parentId: str(n.parentId) })
     if (n.type !== 'part') { node.width = num(n.width, node.width!); node.height = num(n.height, node.height!) }
@@ -262,6 +281,10 @@ type State = Board & {
   drop(ids: string[], copy: boolean): void
   send(ids: string[], boxId: string, copy: boolean): string[]
   patch(id: string, data: Partial<Data>): void
+  /** Changes the short notes on something. While typing, it is all one undo step. */
+  setPins(id: string, pins: Pin[], typing?: string): void
+  /** Puts what is in a project, or in all of them, neatly next to each other in Boxes */
+  tidy(id?: string): void
   connect(source: string, target: string): string | undefined
   patchEdge(id: string, data: Partial<NonNullable<BEdge['data']>>): void
   flip(id: string): void
@@ -467,6 +490,8 @@ export const useBoard = create<State>((set, get) => {
       return made
     },
     patch: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)) })) },
+    setPins: (id, pins, typing) => { if (typing) rememberTyping(`pin ${id} ${typing}`); else remember(); set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, pins: pins.length ? pins : undefined } } : n)) })) },
+    tidy: (id) => { remember(); set((s) => ({ nodes: tidy(s.nodes, id) })); get().say(id ? `${get().nodes.find((n) => n.id === id)!.data.label} is tidied up` : 'The boxes are tidied up', true) },
     connect: (source, target) => {
       if (source === target || get().edges.some((e) => e.source === source && e.target === target)) return undefined
       remember()
