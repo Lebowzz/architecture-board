@@ -9,9 +9,12 @@ import { carry, remap, type Carry } from './carry'
 import { clipOf, paste, readClip } from './clip'
 import { libraries, libraryBoard } from './libraries'
 import { joined, joins, keepOrder, takeOver } from './gap'
+import { hiddenOf } from './options'
 import { putBack, type PutBack } from './putback'
 import { askedProject } from './panes'
 import { tidy } from './tidy'
+import { readFields, type Costed } from './costs'
+import { follow, fromNotes, isEmpty, named, readDecisions, readUses, settled, withWhy, type Decision, type Line, type Uses } from './decisions'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -21,9 +24,9 @@ export const statuses: { id: Status; name: string }[] = [
 /** How much a part matters. Without one, the kind decides. */
 export type Level = 'main' | 'normal' | 'minor'
 export const levels: { id: Level; name: string }[] = [{ id: 'main', name: 'Main' }, { id: 'normal', name: 'Normal' }, { id: 'minor', name: 'Supporting' }]
-/** A short note on something: one line, always in sight. */
+/** A short note on something: one line, always in sight. The kinds decision and question are only in older boards, and are read as decisions. */
 export type PinKind = 'cost' | 'decision' | 'risk' | 'question' | 'note'
-export type Pin = { id: string; kind: PinKind; text: string }
+export type Pin = { id: string; kind: PinKind; text: string } & /** Only on a cost */ Costed
 export const pinKinds: { id: PinKind; name: string; many: string }[] = [
   { id: 'cost', name: 'Cost', many: 'Costs' }, { id: 'decision', name: 'Decision', many: 'Decisions' }, { id: 'risk', name: 'Risk', many: 'Risks' },
   { id: 'question', name: 'Question', many: 'Questions' }, { id: 'note', name: 'Note', many: 'Other notes' },
@@ -46,10 +49,19 @@ export type Data = {
   from?: string; fromColor?: string
   /** Only in the Flow view, never saved: the area it is in, and whether nothing comes before it */
   place?: string; first?: boolean; big?: number; guide?: Guide; near?: boolean; panel?: Panel
+  /** Only while drawing, never saved: the decisions and notes to show on it */
+  lines?: Line[]
 }
 export type BNode = Node<Data>
 export type BEdge = Edge<{ label?: string; dashed?: boolean; /** Only in the Flow view, never saved */ route?: Route }>
+/** What is drawn. */
 export type Board = { nodes: BNode[]; edges: BEdge[] }
+/** One component just took the place of another, and `past` is how it was before that. */
+export type Place = { from: { id: string; name: string }; to: string; past: Full }
+/** All that is saved: the drawing, the decisions, and how many a month there are of something. Whatever saves, undoes or copies a whole board uses this. */
+export type Full = Board & { decisions: Decision[]; uses: Uses }
+export const full = (b: Board & Partial<Full>): Full => ({ nodes: b.nodes, edges: b.edges, decisions: b.decisions ?? [], uses: b.uses ?? {} })
+export const sameFull = (a: Full, b: Full) => a.nodes === b.nodes && a.edges === b.edges && a.decisions === b.decisions && a.uses === b.uses
 
 export const HEADER = 44
 const GAP = 16
@@ -174,13 +186,17 @@ function clone(board: Board, ids: Set<string>, keepFrom = true): Board & { map: 
 
 function readPins(v: unknown): Pin[] | undefined {
   if (!Array.isArray(v)) return undefined
-  const pins = v.filter((p) => typeof p?.id === 'string' && typeof p.text === 'string' && p.text.trim()).slice(0, PINS).map((p): Pin => ({ id: p.id, kind: pinKinds.find((k) => k.id === p.kind)?.id ?? 'note', text: p.text.slice(0, PIN) }))
+  const pins = v.filter((p) => typeof p?.id === 'string' && typeof p.text === 'string' && p.text.trim()).slice(0, PINS).map((p): Pin => ({ id: p.id, kind: pinKinds.find((k) => k.id === p.kind)?.id ?? 'note', text: p.text.slice(0, p.amount === undefined ? PIN : 100), ...readFields(p) }))
   return pins.length ? pins : undefined
 }
 
+/** The newest kind of file this app can read. 2 has decisions, uses or costs that are added up. Raise it, here and in server/files.mjs, when an older app would lose something. */
+export const FORMAT = 2
+export const NEWER = 'This board was saved by a newer version of Architecture board. Update the app to open it. Nothing was changed.'
 /** Reads a saved or imported board, and refuses anything that is not one. */
-export function parseBoard(text: string): Board {
+export function parseBoard(text: string): Full {
   const raw = JSON.parse(text)
+  if (raw?.version > FORMAT) throw new Error(NEWER)
   if (!Array.isArray(raw?.nodes) || !Array.isArray(raw?.edges)) throw new Error('This file is not an architecture board.')
   const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
   const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d)
@@ -206,13 +222,22 @@ export function parseBoard(text: string): Board {
   const edges: BEdge[] = raw.edges.filter((e: any) => ids.has(e?.source) && ids.has(e?.target)).map((e: any) => ({
     id: edgeId(e), type: 'link', source: e.source, target: e.target, zIndex: 5, data: { label: str(e.data?.label), dashed: !!e.data?.dashed },
   }))
-  return { nodes: order, edges }
+  return { ...fromNotes(order, readDecisions(raw.decisions)), edges, uses: readUses(raw.uses) }
 }
-export const boardText = ({ nodes, edges }: Board) => JSON.stringify({
-  app: 'architecture-board', version: 1,
+const more = (b: Full) => b.decisions.length > 0 || Object.keys(b.uses).length > 0 || b.nodes.some((n) => n.data.pins?.some((p) => p.amount !== undefined || p.out))
+export const boardText = ({ nodes, edges, decisions, uses }: Full) => JSON.stringify({
+  app: 'architecture-board', version: more({ nodes, edges, decisions, uses }) ? 2 : 1,
   nodes: nodes.map((n) => ({ id: n.id, type: n.type, parentId: n.parentId, position: n.position, width: n.width, height: n.height, data: n.data })),
   edges: edges.map((e) => ({ source: e.source, target: e.target, data: e.data })),
+  ...(decisions.length ? { decisions } : {}), ...(Object.keys(uses).length ? { uses } : {}),
 }, null, 1)
+/** A board as a file to give away. In “content”, versions before decisions existed do not see a board and refuse it, instead of dropping them. */
+export const fileText = (b: Full) => (more(b) ? JSON.stringify({ app: 'architecture-board', format: 2, content: JSON.parse(boardText(b)) }, null, 1) : boardText(b))
+export function parseFile(text: string): Full {
+  const raw = JSON.parse(text)
+  if (raw?.format > FORMAT) throw new Error(NEWER)
+  return parseBoard(JSON.stringify(raw?.content ?? raw?.board ?? raw))
+}
 
 
 /** Services is a list on top of the board, so the board underneath is then the Flow one. */
@@ -222,7 +247,7 @@ const remembered = (k: string) => { try { return localStorage.getItem(k) } catch
 const keep = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* fine */ } }
 const savedView = (): View => { try { return views.find((v) => v === localStorage.getItem('view')) ?? 'flow' } catch { return 'flow' } }
 
-type State = Board & {
+type State = Full & {
   view: View
   setView(v: View): void
   /** This window shows only this project. The rest of the board is still there. */
@@ -231,6 +256,9 @@ type State = Board & {
   /** Projects left out in this window, to keep the view clean. Remembered on this computer for each board, and not part of it. */
   hidden: string[]
   setHidden(ids: string[]): void
+  /** Projects that were not chosen, and are looked at in this window for now */
+  peek: string[]
+  setPeek(ids: string[]): void
   /** Something being dragged here from another window */
   guest?: { x: number; y: number; what: string; where: string }
   setGuest(g?: State['guest']): void
@@ -262,7 +290,7 @@ type State = Board & {
   carry(o: Carry): string[]
   /** Starts a new project from another one */
   begin(id: string, only: boolean, name?: string): string
-  past: Board[]; future: Board[]; mode: 'move' | 'copy'; dropOn?: string; toast?: { text: string; undo?: boolean; n: number }; readOnly?: boolean; by: 'You' | 'Claude'
+  past: Full[]; future: Full[]; mode: 'move' | 'copy'; dropOn?: string; toast?: { text: string; undo?: boolean; n: number; place?: Place }; readOnly?: boolean; by: 'You' | 'Claude'
   onNodesChange: OnNodesChange<BNode>
   onEdgesChange: OnEdgesChange<BEdge>
   remember(): void
@@ -283,6 +311,13 @@ type State = Board & {
   patch(id: string, data: Partial<Data>): void
   /** Changes the short notes on something. While typing, it is all one undo step. */
   setPins(id: string, pins: Pin[], typing?: string): void
+  /** Adds a decision, or changes the one with the same id. The date follows by itself. While typing, it is all one undo step. */
+  setDecision(d: Decision, typing?: string): void
+  removeDecision(id: string): void
+  /** Why a component has the status it has now. Empty takes the reason away. */
+  setWhy(id: string, why: string): void
+  /** How many of something there are a month. Without a number it goes. */
+  setUses(name: string, many?: number): void
   /** Puts what is in a project, or in all of them, neatly next to each other in Boxes */
   tidy(id?: string): void
   connect(source: string, target: string, data?: BEdge['data']): string | undefined
@@ -302,32 +337,33 @@ type State = Board & {
   paste(text: string, o: { at?: XYPosition; to?: string; after?: string }): boolean
   nudge(ids: string[], dx: number, dy: number): void
   /** Shows a board that is already on disk. Nothing to undo. */
-  show(b: Board): void
+  show(b: Full): void
   /** Replaces the board as an edit that can be undone. */
-  replace(b: Board, text: string): void
+  replace(b: Board & Partial<Full>, text: string): void
 }
 
 let lastPatch = ''
 /** While a selection box is drawn: what was selected before it, which stays selected. */
 export const lasso: { base?: Set<string> } = {}
 export const useBoard = create<State>((set, get) => {
-  const now = (): Board => ({ nodes: get().nodes, edges: get().edges })
-  const remember = () => { lastPatch = ''; set((s) => ({ past: [...s.past.slice(-79), { nodes: s.nodes, edges: s.edges }], future: [] })) }
+  const now = (): Full => full(get())
+  const remember = () => { lastPatch = ''; set((s) => ({ past: [...s.past.slice(-79), full(s)], future: [] })) }
   /** One undo step per field being typed in, not per letter. */
   const rememberTyping = (key: string) => { if (lastPatch !== key) { remember(); lastPatch = key } }
   const only = (nodes: BNode[], ids: Set<string>) => nodes.map((n) => (!!n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) }))
   /** The box under a point. In a window with one project that is always something in it, never one that cannot be seen. */
   const spotBox = (nodes: BNode[], p: XYPosition, not?: Set<string>) => {
     const id = get().only, own = id && nodes.find((n) => n.id === id)
-    if (!own) return boxAt(nodes, p, new Set([...withInside(nodes, get().hidden), ...(not ?? [])]))
+    if (!own) return boxAt(nodes, p, new Set([...withInside(nodes, hiddenOf(get())), ...(not ?? [])]))
     const inside = withInside(nodes, [own.id]), seen = new Set(nodes.filter((n) => !inside.has(n.id)).map((n) => n.id))
     return boxAt(nodes, p, new Set([...seen, ...(not ?? [])])) ?? own
   }
   return {
+    peek: [], setPeek: (peek) => set({ peek }),
     hidden: [], setHidden: (hidden) => set({ hidden, open: undefined, step: undefined, spot: undefined }),
     only: askedProject(), setOnly: (id) => { if (get().only !== id) set({ only: id, open: undefined, step: undefined, spot: undefined }) }, setGuest: (guest) => set({ guest }),
     unmove: () => set((s) => (s.past.length ? { ...s.past.at(-1)!, past: s.past.slice(0, -1), dropOn: undefined } : s)),
-    nodes: [], edges: [], past: [], future: [], mode: remembered('mode') === 'move' ? 'move' : 'copy', by: 'You', view: savedView(), plain: remembered('plain') === 'yes', follow: remembered('follow') === 'yes', tools: false,
+    nodes: [], edges: [], decisions: [], uses: {}, past: [], future: [], mode: remembered('mode') === 'move' ? 'move' : 'copy', by: 'You', view: savedView(), plain: remembered('plain') === 'yes', follow: remembered('follow') === 'yes', tools: false,
     setPlain: (plain) => { keep('plain', plain ? 'yes' : 'no'); get().select([]); set({ plain, open: undefined, step: undefined, spot: undefined, listed: false }) },
     across: remembered('across') === 'yes',
     setAcross: (across) => { keep('across', across ? 'yes' : 'no'); set({ across }) },
@@ -489,7 +525,14 @@ export const useBoard = create<State>((set, get) => {
       get().say(`Started ${label} from ${old.data.label}`, true)
       return made
     },
-    patch: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)) })) },
+    patch: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => { const nodes = s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)); return 'status' in data || 'label' in data ? { nodes, decisions: follow(s.decisions, s.nodes, nodes) } : { nodes } }) },
+    setDecision: (d, typing) => {
+      if (typing) rememberTyping(`decision ${d.id} ${typing}`); else remember()
+      set((s) => { const was = s.decisions.find((x) => x.id === d.id), next = settled(was, named([d], s.nodes)[0]); return { decisions: was ? s.decisions.map((x) => (x === was ? next : x)) : [...s.decisions, next] } })
+    },
+    removeDecision: (id) => { const d = get().decisions.find((x) => x.id === id); if (!d) return; remember(); set((s) => ({ decisions: s.decisions.filter((x) => x !== d) })); if (!isEmpty(d)) get().say('Removed the decision', true) },
+    setWhy: (id, why) => { const n = get().nodes.find((m) => m.id === id); if (!n) return; rememberTyping(`why ${id} ${n.data.status}`); set((s) => ({ decisions: withWhy(s.decisions, n, why, uid()) })) },
+    setUses: (name, many) => { rememberTyping(`uses ${name}`); set((s) => { const { [name]: _, ...uses } = s.uses; return { uses: many === undefined ? uses : { ...uses, [name]: many } } }) },
     setPins: (id, pins, typing) => { if (typing) rememberTyping(`pin ${id} ${typing}`); else remember(); set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, pins: pins.length ? pins : undefined } } : n)) })) },
     tidy: (id) => { remember(); set((s) => ({ nodes: tidy(s.nodes, id) })); get().say(id ? `${get().nodes.find((n) => n.id === id)!.data.label} is tidied up` : 'The boxes are tidied up', true) },
     connect: (source, target, data = {}) => {
@@ -505,7 +548,7 @@ export const useBoard = create<State>((set, get) => {
     putBack: (id, old, o) => {
       const next = putBack(now(), old, id, o)
       remember()
-      set({ nodes: next.nodes, edges: next.edges, open: undefined, step: undefined, spot: undefined })
+      set((s) => ({ nodes: next.nodes, edges: next.edges, decisions: follow(s.decisions, s.nodes, next.nodes), open: undefined, step: undefined, spot: undefined }))
       const name = next.nodes.find((n) => n.id === id)!.data.label, one = o.only?.length === 1 ? next.nodes.find((n) => n.id === o.only![0])?.data.label : undefined
       get().say(o.only ? `${one ?? `${o.only.length} components`} ${one ? 'is' : 'are'} back in ${name}${o.copies ? `, and ${one ? 'a copy stays' : 'copies stay'} where ${one ? 'it was' : 'they were'}` : ''}` : `${name} is back to how it was${o.scope === 'missing' ? ', with your later changes' : ''}`, true)
     },
@@ -514,14 +557,15 @@ export const useBoard = create<State>((set, get) => {
       const board = now(), name = (x: string) => board.nodes.find((n) => n.id === x)!.data.label
       remember()
       const next = takeOver(board, id, old)
-      set({ ...next, nodes: only(next.nodes, new Set([id])) })
+      set({ ...next, nodes: only(next.nodes, new Set([id])), decisions: follow(board.decisions, board.nodes, next.nodes) })
       get().say(`${name(id)} took the place of ${name(old)}`, true)
+      set((s) => ({ toast: { ...s.toast!, place: { from: { id: old, name: name(old) }, to: id, past: s.past.at(-1)! } } }))
     },
     remove: (nodeIds, edgeIds, join) => {
       if (!nodeIds.length && !edgeIds.length) return
       remember()
       const { nodes } = now(), gone = withInside(nodes, nodeIds), pairs = join && nodeIds.length === 1 ? joins(now(), nodeIds[0]) : [], next = keepOrder(now(), gone, new Set(edgeIds))
-      set(joined(next, pairs))
+      set({ ...joined(next, pairs), decisions: follow(get().decisions, nodes, next.nodes) })
       const lead = nodes.find((n) => n.id === nodeIds[0]), extra = gone.size - nodeIds.length
       get().say(!lead ? (edgeIds.length > 1 ? `Removed ${edgeIds.length} connections` : 'Removed the connection') : nodeIds.length > 1 ? `Removed ${gone.size} components` : `Removed ${lead.data.label}${extra ? ` and the ${extra} inside it` : ''}`, true)
     },
@@ -550,7 +594,7 @@ export const useBoard = create<State>((set, get) => {
       remember()
       // Dropped on a component: what was brought comes after it.
       const first = o.after && done.nodes.some((m) => m.id === o.after) ? done.ids.find((id) => !done.edges.some((e) => e.target === id)) : undefined
-      set({ nodes: done.nodes, edges: first ? [...done.edges, { id: uid(), type: 'link', source: o.after!, target: first, zIndex: 5, data: {} }] : done.edges, open: undefined, step: undefined, spot: undefined })
+      set({ nodes: done.nodes, edges: first ? [...done.edges, { id: uid(), type: 'link', source: o.after!, target: first, zIndex: 5, data: {} }] : done.edges, decisions: done.decisions, uses: done.uses, open: undefined, step: undefined, spot: undefined })
       get().say(`Pasted ${n === 1 ? done.nodes.find((m) => m.id === done.ids[0])!.data.label : `${n} components`}${done.where ? ` into ${done.where}` : ''}`, true)
       return true
     },
@@ -565,7 +609,7 @@ export const useBoard = create<State>((set, get) => {
       for (const p of new Set(tops.map((n) => n.parentId))) next = grow(next, p)
       set({ nodes: next })
     },
-    show: (b) => { lastPatch = ''; set({ ...b, past: [], future: [], toast: undefined, spot: undefined, open: undefined, step: undefined, held: undefined }) },
+    show: (b) => { lastPatch = ''; set({ ...b, peek: get().peek.length ? [] : get().peek, past: [], future: [], toast: undefined, spot: undefined, open: undefined, step: undefined, held: undefined }) },
     replace: (b, text) => { remember(); set({ ...b }); get().say(text, true) },
   }
 })

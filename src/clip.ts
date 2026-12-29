@@ -1,16 +1,17 @@
 // Copy, cut and paste. The copy goes on the computer's clipboard, so it also works between boards and windows.
 import { structure } from './structure'
 import { remap } from './carry'
-import { abs, boardText, boxAt, colors, freeSpot, isBox, make, parseBoard, projectOf, settle, size, top, uid, withInside, type BNode, type Board } from './store'
+import { abs, boardText, boxAt, colors, freeSpot, isBox, make, parseBoard, projectOf, settle, size, top, uid, withInside, type BNode, type Full } from './store'
+import { bring, taken } from './decisions'
 import { practising } from './practice/boundary'
 
 /** Practice has its own kind, so nothing from it can be pasted into a real board, or the other way round. */
 export const CLIP = `application/x-architecture-board${practising ? '-practice' : ''}`
 /** `nodes` also holds the areas and project around what was copied, to know where it came from. */
-export type Clip = Board & { tops: string[]; home?: string }
+export type Clip = Full & { tops: string[]; home?: string }
 
 /** `plain` is set in the structure view: copy only the resources, or also the tools they stand for. */
-export function clipOf(board: Board, ids: string[], plain?: 'only' | 'tools'): { text: string; names: string[]; ids: string[] } | undefined {
+export function clipOf(board: Full, ids: string[], plain?: 'only' | 'tools'): { text: string; names: string[]; ids: string[] } | undefined {
   const src = plain === 'only' ? structure(board) : board
   if (plain === 'tools') { const { stands } = structure(board); ids = [...new Set(ids.flatMap((id) => stands.get(id) ?? [id]))] }
   const chosen = src.nodes.filter((n) => ids.includes(n.id)), picked = new Set(chosen.map((n) => n.id)), by = new Map(src.nodes.map((n) => [n.id, n]))
@@ -30,7 +31,7 @@ export function clipOf(board: Board, ids: string[], plain?: 'only' | 'tools'): {
     }),
   ]
   const edges = src.edges.filter((e) => all.has(e.source) && all.has(e.target)).map((e) => ({ ...e, source: name.get(e.source)!, target: name.get(e.target)! }))
-  const text = JSON.stringify({ ...JSON.parse(boardText({ nodes, edges })), tops: tops.map((n) => name.get(n.id)), home: projectOf(board.nodes, tops[0].id)?.id })
+  const text = JSON.stringify({ ...JSON.parse(boardText({ nodes, edges, decisions: taken(board.decisions, name), uses: tops.some((n) => n.type === 'project') ? board.uses : {} })), tops: tops.map((n) => name.get(n.id)), home: projectOf(board.nodes, tops[0].id)?.id })
   return { text, names: tops.map((n) => n.data.label), ids: tops.map((n) => n.id) }
 }
 
@@ -44,7 +45,7 @@ export function readClip(text: string): Clip | undefined {
 }
 
 /** Puts a copy at a point, or in a project wherever there is room. A copied project becomes a new project. */
-export function paste(board: Board, clip: Clip, o: { at?: { x: number; y: number }; to?: string }): Board & { ids: string[]; where?: string } {
+export function paste(board: Full, clip: Clip, o: { at?: { x: number; y: number }; to?: string }): Full & { ids: string[]; where?: string } {
   const all = withInside(clip.nodes, clip.tops), map = new Map([...all].map((id) => [id, uid()])), chosen = new Set(clip.tops), was = (id: string) => clip.nodes.find((n) => n.id === id)!
   const loose = clip.tops.filter((id) => was(id).type !== 'project'), right = () => Math.max(0, ...nodes.filter((n) => !n.parentId && !fresh.has(n.id)).map((n) => n.position.x + size(n).w + 60))
   const fresh = new Set(map.values()), goal = o.at ? boxAt(board.nodes, o.at) : board.nodes.find((n) => n.id === o.to), into = projectOf(board.nodes, goal?.id)
@@ -82,5 +83,6 @@ export function paste(board: Board, clip: Clip, o: { at?: { x: number; y: number
     put(pasted, box ?? nodes.find((m) => m.id === goal!.id)!, s.w, s.h)
   }
   const edges = [...board.edges.map((e) => (e.selected ? { ...e, selected: false } : e)), ...clip.edges.filter((e) => all.has(e.source) && all.has(e.target)).map((e) => ({ ...e, id: uid(), source: map.get(e.source)!, target: map.get(e.target)! }))]
-  return { nodes: settle(nodes, new Map(), undefined), edges, ids: clip.tops.map((t) => map.get(t)!), where: loose.length ? into?.data.label ?? goal?.data.label : undefined }
+  const decisions = clip.decisions.length ? bring(board.decisions, taken(clip.decisions, map), (id) => board.nodes.some((n) => n.id === id)) : board.decisions
+  return { nodes: settle(nodes, new Map(), undefined), edges, decisions, uses: Object.keys(clip.uses).some((k) => !Object.hasOwn(board.uses, k)) ? { ...clip.uses, ...board.uses } : board.uses, ids: clip.tops.map((t) => map.get(t)!), where: loose.length ? into?.data.label ?? goal?.data.label : undefined }
 }

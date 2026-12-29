@@ -18,6 +18,8 @@ async function styles() {
 export async function draw(el: HTMLElement, o: { width: number; height: number; background: string; style: Partial<CSSStyleDeclaration>; extra?: string; without?: string[] }) {
   css ??= styles().catch((e) => { css = undefined; throw e })
   const body = getComputedStyle(document.body), copy = el.cloneNode(true) as HTMLElement
+  // A copy does not take along what was typed.
+  const typed = el.querySelectorAll('textarea'); copy.querySelectorAll('textarea').forEach((t, i) => { t.textContent = typed[i].value })
   Object.assign(copy.style, o.style)
   let whole: HTMLElement = copy
   // The boxes around it, only for the styles that depend on them.

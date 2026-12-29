@@ -172,7 +172,7 @@ export const kinds: Kind[] = [
     draw: <><path d="M2 2h164v64l-24 24H2z" {...f} strokeWidth={1.4} /><path d="M166 66h-24v24z" {...t} strokeWidth={1.4} /></>,
   },
   {
-    id: 'decision', name: 'Decision', cat: 'notes', hint: 'A choice still to make', pad: [10, 8, 10, 62], align: 'left',
+    id: 'decision', name: 'Branch', cat: 'notes', hint: 'Where the software goes one way or another while it runs', pad: [10, 8, 10, 62], align: 'left',
     draw: <><path d="M30 8h126a10 10 0 0 1 10 10v56a10 10 0 0 1-10 10H30z" {...f} /><path d="M30 16l28 30-28 30L2 46z" {...white} /><path d="M24 41c0-9 13-9 13-1 0 5-7 5-7 10M30 57v.5" {...line} strokeWidth={3.4} /></>,
   },
 ]

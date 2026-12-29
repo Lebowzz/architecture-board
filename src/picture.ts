@@ -1,4 +1,5 @@
 import { draw } from './draw'
+import { headTall } from './costview'
 import { pinsTall } from './fit'
 import { opened, shown } from './flow'
 import { abs, size, useBoard } from './store'
@@ -6,14 +7,15 @@ import { NOT_HERE, practising } from './practice/boundary'
 
 /** A picture of the whole board, or of one project, whatever is on screen right now. */
 export async function picture(projectId?: string, max = 3200, ids?: string[]) {
-  const list = document.querySelector<HTMLElement>('.sheetof')
+  const list = document.querySelector<HTMLElement>('.comparesheet') ?? document.querySelector<HTMLElement>('.sheetof')
   if (list && !projectId && !ids) {
     const w = list.offsetWidth, h = list.offsetHeight, k = Math.min(1.5, max / w, max / h), width = Math.round(w * k), height = Math.round(h * k)
-    return { url: await draw(list, { width, height, background: getComputedStyle(document.querySelector('.services')!).backgroundColor, style: { margin: '0', width: `${w}px`, height: `${h}px`, transform: `scale(${k})`, transformOrigin: '0 0' } }), width, height }
+    return { url: await draw(list, { width, height, background: getComputedStyle(list.parentElement!).backgroundColor, extra: 'shooting', style: { margin: '0', width: `${w}px`, height: `${h}px`, transform: `scale(${k})`, transformOrigin: '0 0' } }), width, height }
   }
   const { nodes } = shown(), open = projectId ? undefined : opened(useBoard.getState())?.id, tops = nodes.filter((n) => (ids ? ids.includes(n.id) : projectId || open ? n.id === (projectId ?? open) : !n.parentId))
   if (!tops.length) throw new Error(ids ? 'None of these are in the view that is open now. Areas are only in boxes.' : 'There is nothing on the board to picture.')
-  const pad = 40, up = ids ? 60 : 110
+  // A total on a line of its own makes a name taller.
+  const pad = 40, up = Math.max(ids ? 60 : 110, ...tops.filter((n) => n.type === 'project').map((n) => headTall(n) - 20))
   const r = tops.map((n) => ({ ...abs(nodes, n), ...size(n) })).map((r, i) => (tops[i].type === 'part' ? { ...r, h: r.h + pinsTall(tops[i].data) * (tops[i].data.big ?? 1) } : { ...r, y: r.y - 40, h: r.h + 40 }))
   const x = Math.min(...r.map((n) => n.x)) - pad, y = Math.min(...r.map((n) => n.y)) - up
   const w = Math.max(...r.map((n) => n.x + n.w)) + pad - x, h = Math.max(...r.map((n) => n.y + n.h)) + pad - y

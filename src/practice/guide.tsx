@@ -1,6 +1,6 @@
 // The guide in practice: it explains each page, shows one task at a time, and points at what to press.
 // It lives in an element of its own, which moves into an open window so that it stays on top and can be pressed.
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { create } from 'zustand'
 import { stage } from '../control'
@@ -129,7 +129,7 @@ function measure() {
   if (host.parentElement !== home) home.append(host)
   check()
   const inPage = dialog ?? document.querySelector('.menu[open] .sheet') ?? document.querySelector('.steps') ?? document.querySelector('.versions')
-  const place = dialog ? (dialog.matches('.libraries') ? 'libraries' : '') : inPage?.matches('.sheet') ? 'boards' : inPage?.matches('.steps') ? 'steps' : inPage ? 'versions' : s.view === 'flow' && s.plain ? 'structure' : s.view
+  const place = dialog ? (dialog.matches('.libraries') ? 'libraries' : '') : inPage?.matches('.sheet') ? 'boards' : inPage?.matches('.steps') ? 'steps' : inPage ? 'versions' : document.querySelector('.compare') ? 'compare' : s.view === 'flow' && s.plain ? 'structure' : s.view
   const v: View = { place, also: [], around: inPage ? boxOf(inPage) : undefined, window: !!dialog || place === 'boards', holes: [], dim: false, missing: false, busy: listing }
   let on: Element[] = []
   if (g.phase === 'tour' && !listing) {
@@ -224,13 +224,13 @@ function Tips() {
 const here = (text: string) => (innerWidth > 800 ? text : text.replace(/on the right/g, 'at the bottom').replace(/On the right/g, 'At the bottom'))
 
 function Task() {
-  const g = useGuide(), v = useView((s) => s.v), ref = useRef<HTMLElement>(null), high = useRef(260), s = tour.steps[g.at], small = innerWidth < 640
+  const g = useGuide(), v = useView((s) => s.v), ref = useRef<HTMLElement>(null), [high, setHigh] = useState(260), s = tour.steps[g.at], small = innerWidth < 640
   const labels = v.holes.map((h) => beside(h, labelSize(h.say), v.holes, h.side)), w = Math.min(small ? 330 : 360, innerWidth - 24)
   // Panels hold more that the step needs, so the card keeps off all of it where there is room.
-  const el = v.holes[0] && document.elementFromPoint(v.holes[0].x + v.holes[0].w / 2, v.holes[0].y + v.holes[0].h / 2)?.closest('.details, .sheet'), not = [...v.holes, ...(g.lit ? labels : [])], full = { w, h: high.current }
+  const el = v.holes[0] && document.elementFromPoint(v.holes[0].x + v.holes[0].w / 2, v.holes[0].y + v.holes[0].h / 2)?.closest('.details, .sheet'), not = [...v.holes, ...(g.lit ? labels : [])], full = { w, h: high }
   // Once something is lit, a card without room shrinks to its title and buttons.
   const roomy = [corner(full, el ? [...not, boxOf(el)] : not), corner(full, not)].find((x) => x.clear), tight = g.lit && (small || !roomy), p = tight ? corner({ w, h: 112 }, not) : roomy ?? corner(full, not)
-  useEffect(() => { if (ref.current && !tight) high.current = ref.current.offsetHeight })
+  useEffect(() => { if (ref.current && !tight) setHigh(ref.current.offsetHeight) })
   return (
     <>
       {g.lit && v.holes.length > 0 && <>
@@ -285,8 +285,8 @@ export function begin() {
   // Bringing in a file would put real work into practice.
   addEventListener('click', (e) => { if (e.target instanceof HTMLInputElement && e.target.type === 'file') { e.preventDefault(); useBoard.getState().say(NOT_HERE) } }, true)
   heard.add(() => void useDisk.getState().refresh())
-  addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target as Element).matches?.('input')) typed = true }, true)
-  addEventListener('focusout', (e) => { if ((e.target as Element).matches?.('input') && (e.target as HTMLInputElement).value.trim()) typed = true })
+  addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target as Element).matches?.('input, textarea')) typed = true }, true)
+  addEventListener('focusout', (e) => { if ((e.target as Element).matches?.('input, textarea') && (e.target as HTMLInputElement).value.trim()) typed = true })
   const open = () => { if (!first.size && useDisk.getState().name) useBoard.getState().nodes.forEach((n) => first.add(n.id)); check() }
   useBoard.subscribe(open); useDisk.subscribe(open); open()
   setInterval(measure, 100); addEventListener('resize', measure); addEventListener('scroll', measure, true); addEventListener('close', () => setTimeout(measure), true)

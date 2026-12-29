@@ -31,7 +31,9 @@ const doing = (id: string) => `[data-do="${id}"]`, take = (id: string) => `[data
 const homeOf = (n: Now, id?: string) => { let m = n.b.nodes.find((x) => x.id === id); while (m && m.type !== 'project') m = n.b.nodes.find((x) => x.id === m!.parentId); return m?.id }
 const picked = (n: Now, id?: string) => !!n.b.nodes.find((x) => x.id === id)?.selected
 const fresh = (n: Now, type: string) => n.b.nodes.filter((x) => x.type === type && !n.first.has(x.id))
-const REMINDER = 'Return reminder'
+const REMINDER = 'Return reminder', QUESTION = 'Which plan do we build?', REASON = 'Riders book in seconds'
+/** When the table was closed, the way back to it. */
+const table: Target[] = [{ on: '.mark', say: 'Open the table again', side: 'below' }, { on: '.declist [data-decision]', say: 'Open it again', side: 'left' }, { on: '[data-do="notes"]', say: 'Open the decisions', side: 'below' }]
 
 export const tours: Tour[] = [
   {
@@ -146,6 +148,36 @@ export const tours: Tour[] = [
     ],
   },
   {
+    id: 'decide', group: 'Plan something new', title: 'Make a decision', what: 'Put two plans side by side, say why, and choose one.',
+    end: 'You compared two plans, wrote down why, and chose one. Later, “Decisions and notes” at the top still says what you chose and why.',
+    steps: [
+      {
+        id: 'compare', title: 'Compare the two plans', why: `Click the name “Rentals next” on the board. On the right, press “Compare as options…”. Then type what you have to choose, such as ${QUESTION}, and press Enter.`,
+        recap: 'There they are, side by side. Costs, risks and open questions come from the board by themselves.',
+        done: (n) => n.b.decisions.some((d) => d.choices.length > 1),
+        at: (n) => [{ on: '#compare-question', say: `Type “${QUESTION}”, then press Enter`, side: 'below' }, ...(picked(n, 'next') ? [{ on: doing('compare'), say: 'Press “Compare as options…”', side: 'left' as const }] : []), { on: `${node('next')} .boxhead`, say: 'Click the project’s name', side: 'below' }],
+      },
+      {
+        id: 'reason', title: 'Say why', why: `In the row “Why yes”, under Rentals next, type a few words such as ${REASON}, then press Enter.`,
+        recap: 'Written down. A few words now save a long talk later.',
+        done: (n) => n.typed && n.b.decisions.some((d) => d.choices.some((c) => c.yes || c.no)),
+        at: () => [{ on: '.compare tr[data-row="yes"] td[data-option="Rentals next"] textarea', say: `Type “${REASON}”, then press Enter`, side: 'below' }, ...table],
+      },
+      {
+        id: 'choose', title: 'Choose one', why: 'Under the name Rentals next, press “Choose this”.',
+        recap: 'Chosen. The other plan is out of sight now, but it is not gone: its name is at the top, in grey with a cross.',
+        done: (n) => n.b.decisions.some((d) => !!d.picked),
+        at: () => [{ on: 'th[data-option="Rentals next"] [data-do="choose-option"]', say: 'Press “Choose this”', side: 'below' }, ...table],
+      },
+      {
+        id: 'show', title: 'Look at the other one again', why: 'At the top, click the grey name with the cross.',
+        recap: 'It is back on the board, marked “Not chosen”. The plan you chose is marked “Chosen”.',
+        done: (n) => n.b.decisions.some((d) => d.choices.some((c) => c.shown)),
+        at: () => [{ on: 'header [data-show]', say: 'Click the name of the other plan', side: 'below' }],
+      },
+    ],
+  },
+  {
     id: 'back', group: 'Look after your boards', title: 'Undo, and go back in time', what: 'Remove something, undo it, save a version and go back to an old one.',
     end: 'You undid a change, saved a version and went back to an older one. You can try things out: there is always a way back.',
     steps: [
@@ -214,6 +246,7 @@ export const pages: Record<string, { name: string; say: string }> = {
   boxes: { name: 'Boxes', say: 'Shows where each part runs. Here you arrange things yourself.' },
   libraries: { name: 'Start from a library', say: 'Ready-made architectures of popular AI libraries. Choose one on the left, and see on the right what runs where.' },
   steps: { name: 'Steps inside a component', say: 'What this component does, step by step, in numbered stages.' },
+  compare: { name: 'Options side by side', say: 'One column for each option: why yes, why not, what it costs, its risks, and what is still open. You can write in it.' },
   versions: { name: 'Versions', say: 'Older states of this board: the ones you named, and the ones the app kept by itself.' },
   boards: { name: 'Boards menu', say: 'All your boards, which Claude folders work on this one, and import, export and more.' },
 }

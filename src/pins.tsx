@@ -1,24 +1,27 @@
-// Short notes on the board: a cost, a decision, a risk, a question. One line each, always in sight.
+// Decisions and short notes on the board, always in sight: a cost, a risk, a question, or an answer with its reason in grey.
+import type { Line } from './decisions'
 import { PINW, pinTop } from './fit'
 import { pinKinds, type Data, type PinKind } from './store'
 import './notes.css'
 
-const art: Record<PinKind, string> = {
+const art: Record<PinKind | 'not', string> = {
+  not: 'M5 5l10 10M15 5L5 15',
   cost: 'M15 5.500A6 6 0 1 0 15 14.500M3 8.500h8M3 11.500h8', decision: 'M4 10.500l4 4 8-9', risk: 'M10 3l8 14H2zM10 8v4M10 14.500v.1',
   question: 'M6.500 7a3.500 3.500 0 1 1 5.200 3c-1.200.7-1.700 1.300-1.700 2.700M10 16v.1', note: 'M4 5h12M4 10h12M4 15h7',
 }
-export const PinIcon = ({ kind }: { kind: PinKind }) => <svg className="pinicon" viewBox="0 0 20 20" aria-hidden="true"><path d={art[kind]} /></svg>
+export const PinIcon = ({ kind }: { kind: PinKind | 'not' }) => <svg className="pinicon" viewBox="0 0 20 20" aria-hidden="true"><path d={art[kind]} /></svg>
 const name = (k: PinKind) => pinKinds.find((x) => x.id === k)!.name
 
+const said = (l: Line) => (l.kind === 'more' ? `${l.text} more:\n${l.why}` : `${name(l.kind)}: ${l.text}${l.why ? `. ${l.why}` : ''}`)
+/** `on`: only on screen, or only in a picture. */
+export const Row = ({ l, on = '' }: { l: Line; on?: string }) => l.kind === 'more' ? <li className={`pin rest ${on}`} title={said(l)}><b>{l.text}</b><span>more</span></li>
+  : <li className={`pin n-${l.kind} ${on}`} title={said(l)}><PinIcon kind={l.kind} /><span>{l.text}{l.why && <small>{l.why}</small>}</span></li>
+
 /** Under a component. */
-export const Pins = ({ data }: { data: Data }) => !!data.pins?.length && (
-  <ul className="pins" style={{ top: `calc(100% + ${pinTop(data)}px)`, width: PINW, marginLeft: -PINW / 2 }}>
-    {data.pins.map((p) => <li key={p.id} className={`pin n-${p.kind}`} title={`${name(p.kind)}: ${p.text}`}><PinIcon kind={p.kind} /><span>{p.text}</span></li>)}
-  </ul>
+export const Pins = ({ data }: { data: Data }) => !!data.lines?.length && (
+  <ul className="pins" style={{ top: `calc(100% + ${pinTop(data)}px)`, width: PINW, marginLeft: -PINW / 2 }}>{data.lines.map((l) => <Row key={l.id} l={l} />)}</ul>
 )
-/** Beside the name of a project or an area. */
-export const HeadPins = ({ data, width }: { data: Data; width?: number }) => !!data.pins?.length && (
-  <ul className="pins beside" style={{ '--w': `${width ?? 800}px` } as React.CSSProperties}>
-    {data.pins.map((p) => <li key={p.id} className={`pin n-${p.kind}`} title={`${name(p.kind)}: ${p.text}`}><PinIcon kind={p.kind} /><span>{p.text}</span></li>)}
-  </ul>
+/** Beside the name of an area. For a project, see ProjectHead in costview. */
+export const HeadPins = ({ data }: { data: Data }) => !!data.lines?.length && (
+  <ul className="pins beside">{data.lines.map((l) => <Row key={l.id} l={l} />)}</ul>
 )
