@@ -70,13 +70,13 @@ async function walk(page, name) {
   }
   throw new Error(`${name}: no end`)
 }
-const TOURS = { basics: 5, library: 4, take: 3, structure: 3, back: 5, boards: 3 }
+const TOURS = { basics: 5, library: 4, take: 3, structure: 3, decide: 4, back: 5, boards: 3 }
 const all = async (page, names, tag = '') => { for (const t of names) { await start(page, t); const log = await walk(page, `${t}${tag}`); if (process.env.SAY) console.log(t, log); await page.frameLocator('iframe.practice-frame').locator('[data-guide="back"]').click(); await page.locator('iframe.practice-frame').waitFor({ state: 'detached' }) } }
 const done = async (page, names) => assert.deepEqual((await page.evaluate(() => JSON.parse(localStorage.getItem('tours')).done)).sort(), [...names].sort())
 
 const tests = {}
 for (const [label, opts] of [['desktop', {}], ['narrow window', { size: { width: 760, height: 900 } }], ['small screen, dark, calm', { size: { width: 400, height: 800 }, colorScheme: 'dark', reducedMotion: 'reduce' }]])
-  for (const half of [['basics', 'library'], ['take', 'structure', 'back', 'boards']])
+  for (const half of [['basics', 'library'], ['take', 'structure', 'decide', 'back', 'boards']])
     tests[`${half.join(', ')} to the end: ${label}`] = () => world(async ({ page, home }) => {
       const before = await files(home), kept = await settings(page)
       await all(page, half, `-${label.split(' ')[0]}`); await done(page, half)
