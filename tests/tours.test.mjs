@@ -36,6 +36,8 @@ async function files(home) {
   for (const f of (await readdir(home, { recursive: true, withFileTypes: true })).filter((x) => x.isFile() && x.name !== '.server.json')) { const p = path.join(f.parentPath, f.name); out[path.relative(home, p)] = await readFile(p, 'utf8') }
   return out
 }
+/** Chooses what dragging to another project does. Those choices are under a button. */
+const take = async (p, what) => { await p.locator('[data-do="drag-options"]').click(); await p.locator(`[data-take="${what}"]`).click() }
 const settings = (page) => page.evaluate(() => { const o = { ...localStorage }; delete o.tours; return o })
 const middle = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 }), apart = (a, b) => a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1
 const start = async (page, tour) => { await page.locator('header > [data-do="tours"]').click(); await page.locator(`[data-start="${tour}"]`).click(); await page.frameLocator('iframe.practice-frame').locator('.coach section, .g-tip').first().waitFor() }
@@ -89,13 +91,13 @@ const quick = async (p) => { await p.locator('[data-guide="got-it"]').click(); i
 
 tests['practice is kept apart, and leaving goes back to exactly where it was'] = () => world(async ({ page, home, env, practice: p }) => {
   // The person is in the middle of something: Boxes, Move, one component chosen, zoomed in, with a change to undo.
-  await page.locator('[data-view="boxes"]').click(); await page.locator('[data-take="move"]').click(); await page.waitForTimeout(600)
+  await page.locator('[data-view="boxes"]').click(); await take(page, 'move'); await page.waitForTimeout(600)
   await page.locator('.react-flow__node[data-id="s8"]').click(); await page.locator('#d-name').fill('My own change'); await page.mouse.move(800, 600); await page.mouse.wheel(0, -300); await page.waitForTimeout(1500)
   const was = await seen(page), before = await files(home), kept = await settings(page); assert.ok(was.undo); assert.deepEqual(was.on, ['s8'])
   await start(page, 'basics'); await quick(p)
   assert.equal(await p.locator('.react-flow__node[data-id="s8"]').count(), 0, 'the own board is not in practice'); assert.equal(await p.locator('[data-take="copy"]').getAttribute('aria-pressed'), 'true', 'practice starts with its own settings')
   // Everything that writes: settings, edits, versions, new, renamed and deleted boards, folders.
-  await p.locator('[data-take="move"]').click(); await p.locator('[data-take="across"]').click(); await p.locator('[data-take="follow"]').click(); await p.locator('[data-take="structure"]').click(); await p.locator('[data-view="services"]').click()
+  await take(p, 'move'); await p.locator('[data-take="across"]').click(); await take(p, 'follow'); await p.locator('[data-take="structure"]').click(); await p.locator('[data-view="services"]').click()
   await p.locator('[data-do="add-project"]').click(); await page.keyboard.press('Control+s'); await p.locator('.toast', { hasText: 'Version saved' }).waitFor()
   const menu = async (name) => { await p.locator('[data-do="files"]').click(); await p.locator('.sheet').getByRole('button', { name, exact: true }).click() }
   await menu('New board'); await p.locator('#ask').fill('Example'); await p.getByRole('button', { name: 'OK', exact: true }).click(); await p.locator('[data-do="files"]', { hasText: 'Example' }).waitFor()
@@ -158,7 +160,7 @@ tests['only the right action counts, and the guide leads back'] = () => world(as
   await p.locator('[data-guide="skip"]').click(); await count('Step 3'); await p.locator('[data-guide="skip"]').click(); await count('Step 4'); await leave(page, p)
   await start(page, 'basics'); await quick(p); await p.locator('[data-guide="skip"]').click(); await count('Step 4'); await p.locator('[data-guide="show"]').click(); await label('Bike database'); await p.locator('.react-flow__node[data-id="bikes"]').click(); await page.keyboard.press('Delete'); await count('Step 5'); await p.locator('[data-guide="show"]').click(); await p.locator('.g-missing').waitFor({ timeout: 8000 }); await p.locator('[data-do="undo"]').click(); await p.locator('.g-missing').waitFor({ state: 'detached' }); await leave(page, p)
   // A window in the way.
-  await start(page, 'take'); await quick(p); await p.locator('[data-guide="show"]').click(); await p.locator('[data-do="libraries"]').click(); await label('Close this window first'); await p.locator('dialog[open] .row button').first().click(); await label('With what follows'); await leave(page, p)
+  await start(page, 'take'); await quick(p); await p.locator('[data-guide="show"]').click(); await p.locator('[data-do="libraries"]').click(); await label('Close this window first'); await p.locator('dialog[open] .row button').first().click(); await label('Open this first'); await p.locator('[data-do="drag-options"]').click(); await label('With what follows'); await leave(page, p)
   assert.equal((await page.evaluate(() => JSON.parse(localStorage.getItem('tours')).done)), undefined, 'a tour with steps left out is not done')
 })
 tests['nothing can be pasted from practice into a real board, or back'] = () => world(async ({ page, practice: p }) => {

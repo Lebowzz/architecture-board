@@ -5,7 +5,7 @@ import { abs, boardText, boxAt, colors, inOrder, isBox, lasso, levels, parseBoar
 import { api, useDisk, type Version, hooks, hiddenOn } from './disk'
 import { framed, go, tab, together, hereOnly } from './panes'
 import { Box, Link, Part, Steps } from './canvas'
-import { ClaudeCursor, fit, listen, stage } from './control'
+import { ClaudeCursor, fit, listen, stage, useCursor } from './control'
 import { download, picture } from './picture'
 import { example } from './example'
 import { UpdateButton, UpdateDialog, UpdateNotice, look, useUpdates } from './updates'
@@ -14,12 +14,14 @@ import { following } from './carry'
 import { CLIP, clipOf, paste, readClip } from './clip'
 import { PatternIcon, patternOf, patterns } from './patterns'
 import { Services } from './services'
-import { Menu, Picking, cancelPick, link, removeSeen, targetAt, useMenu, give, laterThan, projectAt } from './menu'
+import { Icon, Menu, Picking, cancelPick, link, removeSeen, targetAt, useMenu, give, laterThan, projectAt } from './menu'
 import { LibraryPicker } from './librarypicker'
 import { announce, comeBack, hand, landed, outside, reach } from './live'
 import { PutBackDialog, cameFrom, usePutBack } from './putbackdialog'
 import { Tours, showTours } from './practice/list'
 import { practising } from './practice/boundary'
+import { Drop, closeDrops } from './drop'
+import { Keys, showKeys } from './keys'
 
 const nodeTypes = { part: Part, area: Box, project: Box, steps: Steps }, edgeTypes = { link: Link }
 const oops = (e: unknown) => useBoard.getState().say((e as Error).message || 'That did not work.')
@@ -62,6 +64,7 @@ function Library({ pick }: { pick(): void }) {
   return (
     <aside className="library" data-tour="components" aria-label="Components">
       <button className="solid" data-do="libraries" title="Ready-made architectures: LangChain, LangGraph, LlamaIndex and more" onClick={pick}>Start from a library</button>
+      <p className="tiny">Or drag a component onto a project. A click adds it too.</p>
       <input id="find-kind" type="search" placeholder="Find a component" aria-label="Find a component" value={find} onChange={(e) => setFind(e.target.value)} />
       <div className="shelf">
         {shown.length > 0 && <section><h2>Areas to group things</h2><div className="grid">{shown.map((a) => item(a.id, a.name, a.hint, true, <AreaIcon id={a.id} />))}</div></section>}
@@ -76,15 +79,23 @@ function Library({ pick }: { pick(): void }) {
 }
 
 // ---- Right: details of what is selected
-function Details() {
+/** Something was chosen by name, so it has to come into sight. */
+let seek = false
+const goTo = (id: string) => { seek = true; useBoard.getState().select([id]) }
+type More = (e: { preventDefault(): void; clientX: number; clientY: number }, what: { node?: string; edge?: string }) => void
+/** Opens the right-click menu from a button, for who does not know it is there. */
+const MoreButton = ({ name, what, more }: { name: string; what: { node?: string; edge?: string }; more: More }) => <button className="icon more" data-do="more" aria-label={`What you can do with ${name}`} aria-haspopup="menu" title="What you can do with it. Right-clicking it shows the same" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); more({ preventDefault() {}, clientX: b.x, clientY: b.bottom + 4 }, what) }}><Icon id="more" /></button>
+function Details({ hide, more }: { hide(ids: string[]): void; more: More }) {
   const nodes = useBoard((s) => s.nodes), edges = useBoard((s) => s.edges), openId = useBoard((s) => s.open), stepId = useBoard((s) => s.step), S = useBoard.getState()
   const plain = useBoard((s) => s.plain && s.view === 'flow'), follow = useBoard((s) => s.follow)
   const across = useBoard((s) => s.across), flowing = useBoard((s) => s.view === 'flow')
+  const only = useBoard((s) => s.only), hidden = useBoard((s) => s.hidden)
   const picked = nodes.filter((n) => n.selected), n = picked.length === 1 ? picked[0] : undefined, link = edges.find((e) => e.selected)
-  const name = (id: string) => nodes.find((m) => m.id === id)?.data.label
+  const name = (id: string) => nodes.find((m) => m.id === id)?.data.label, cat = (id: string) => { const m = nodes.find((x) => x.id === id); return m?.type === 'part' ? `c-${kindOf(m.data.kind).cat}` : 'box-dot' }
+  const close = <button className="icon" data-do="close-details" aria-label="Close details" title="Close (Esc)" onClick={() => S.select([])}><Icon id="close" /></button>
   if (!picked.length && link) return (
     <aside className="details" aria-label="Details">
-      <h2>Connection</h2><p>{name(link.source)} to {name(link.target)}</p>
+      <div className="top"><h2>Connection</h2>{close}</div><p>{name(link.source)} to {name(link.target)}</p>
       <label htmlFor="link-label">Label</label><input id="link-label" value={link.data?.label ?? ''} onChange={(e) => S.patchEdge(link.id, { label: e.target.value })} />
       <label className="check"><input id="link-dashed" type="checkbox" checked={!!link.data?.dashed} onChange={(e) => S.patchEdge(link.id, { dashed: e.target.checked })} />Dashed line</label>
       <div className="row"><button onClick={() => S.flip(link.id)}>Reverse direction</button><button className="danger" onClick={() => S.remove([], [link.id])}>Remove</button></div>
@@ -96,7 +107,7 @@ function Details() {
       <h2>Step in {parent.data.label}</h2><p className="stepname">{step.name}</p>
       {step.detail && <p>{step.detail}</p>}
       {step.warn && <p className="warnbox"><b>Good to know</b><br />{step.warn}</p>}
-      {!!step.uses?.length && <><h3>Works with</h3><ul className="links">{step.uses.filter((u) => name(u.id)).map((u) => <li key={u.id}><button onClick={() => { S.setStep(); S.select([u.id]) }}><b>{name(u.id)}</b>{u.label ? `: ${u.label}` : ''}</button></li>)}</ul></>}
+      {!!step.uses?.length && <><h3>Works with</h3><ul className="links">{step.uses.filter((u) => name(u.id)).map((u) => <li key={u.id}><button onClick={() => { S.setStep(); goTo(u.id) }}><i className={cat(u.id)} /><b>{name(u.id)}</b>{u.label ? <span> {u.label}</span> : ''}</button></li>)}</ul></>}
     </aside>
   )
   if (!picked.length) return null
@@ -106,39 +117,44 @@ function Details() {
   const row = inOrder(nodes).map((m) => m.id), seenRow = inOrder(within(S).nodes).map((m) => m.id), place = n ? seenRow.indexOf(n.id) : -1
   const box = n && nodes.find((m) => m.id === n.parentId), inside = n?.type === 'area' ? nodes.filter((m) => m.type === 'part' && withInside(nodes, [n.id]).has(m.id)) : []
   const before = n ? edges.filter((e) => e.target === n.id) : [], after = n ? edges.filter((e) => e.source === n.id) : []
-  const steps = (title: string, list: BEdge[], end: 'source' | 'target') => list.length > 0 && <><h3>{title}</h3><ul className="links">{list.map((e) => <li key={e.id}><button onClick={() => S.select([e[end]])}><b>{name(e[end])}</b>{e.data?.label ? `: ${e.data.label}` : ''}</button></li>)}</ul></>
+  const steps = (title: string, list: BEdge[], end: 'source' | 'target') => list.length > 0 && <><h3>{title}{list.length > 3 && <small> {list.length}</small>}</h3><ul className="links">{list.map((e) => <li key={e.id}><button onClick={() => goTo(e[end])}><i className={cat(e[end])} /><b>{name(e[end])}</b>{e.data?.label ? <span> {e.data.label}</span> : ''}</button></li>)}</ul></>
+  const act = (id: string, icon: Parameters<typeof Icon>[0]['id'], text: string, run: () => void, o: { off?: boolean; title?: string } = {}) => <button data-do={id} disabled={o.off} title={o.title} onClick={run}><Icon id={icon} />{text}</button>
   return (
     <aside className="details" aria-label="Details">
-      {n ? <>
-        <h2>{n.type === 'project' ? 'Project' : n.type === 'area' ? 'Area' : 'Component'}</h2>
-        <label htmlFor="d-name">Name</label><input id="d-name" value={n.data.label} onChange={(e) => S.patch(n.id, { label: e.target.value })} />
-        {n.type === 'part' && <><label htmlFor="d-detail">Short description</label><input id="d-detail" value={n.data.detail ?? ''} onChange={(e) => S.patch(n.id, { detail: e.target.value })} /></>}
+      <div className="top">{n?.type === 'part' && <span className={`mini ${cat(n.id)}`}><Shape kind={kindOf(n.data.kind)} /></span>}{n?.type === 'area' && <AreaIcon id={n.data.kind} />}<h2>{!n ? `${picked.length} selected` : n.type === 'project' ? 'Project' : n.type === 'area' ? 'Area' : 'Component'}</h2><MoreButton name={n?.data.label ?? 'these'} what={{ node: picked[0].id }} more={more} />{close}</div>
+      {n && <>
+        <input id="d-name" className="bigname" aria-label="Name" placeholder="Name" value={n.data.label} onChange={(e) => S.patch(n.id, { label: e.target.value })} />
+        {n.type === 'part' && <input id="d-detail" aria-label="Short description" placeholder="Short description" value={n.data.detail ?? ''} onChange={(e) => S.patch(n.id, { detail: e.target.value })} />}
         {!!n.data.stages?.length && openId !== n.id && <div className="row"><button className="solid" onClick={() => S.setOpen(n.id)}>Show its steps</button></div>}
-        {n.type !== 'project' && <><label htmlFor="d-kind">Type</label>
-          <select id="d-kind" value={n.data.kind} onChange={(e) => S.patch(n.id, { kind: e.target.value })}>
-            {n.type === 'area' ? areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : categories.map((c) => <optgroup key={c.id} label={c.name}>{kinds.filter((k) => k.cat === c.id).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</optgroup>)}
-          </select></>}
-        {n.type === 'project' && <fieldset><legend>Color</legend><div className="swatches">{colors.map((c) => <button key={c} aria-label={`Color ${c}`} aria-pressed={n.data.color === c} style={{ background: c }} onClick={() => S.patch(n.id, { color: c })} />)}</div></fieldset>}
         {n.type === 'part' && <fieldset><legend>What happens to it</legend><div className="chips">{statuses.map((s) => <button key={s.id} data-status={s.id} className={`s-${s.id}`} aria-pressed={n.data.status === s.id} onClick={() => S.patch(n.id, { status: n.data.status === s.id ? undefined : (s.id as Status) })}>{s.name}</button>)}</div></fieldset>}
         {n.type === 'part' && <fieldset><legend>Importance</legend><div className="chips level">{levels.map((l) => <button key={l.id} data-level={l.id} aria-pressed={levelOf(n.data) === l.id} onClick={() => S.patch(n.id, { level: l.id })}>{l.name}</button>)}</div></fieldset>}
-        {n.type === 'part' && <><label htmlFor="d-pattern">Design pattern</label>
+        {n.type !== 'project' && <div className="pair"><label htmlFor="d-kind">Type</label>
+          <select id="d-kind" value={n.data.kind} onChange={(e) => S.patch(n.id, { kind: e.target.value })}>
+            {n.type === 'area' ? areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : categories.map((c) => <optgroup key={c.id} label={c.name}>{kinds.filter((k) => k.cat === c.id).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</optgroup>)}
+          </select></div>}
+        {n.type === 'part' && <><div className="pair"><label htmlFor="d-pattern">Pattern</label>
           <select id="d-pattern" value={n.data.pattern ?? ''} onChange={(e) => S.patch(n.id, { pattern: e.target.value || undefined })}>
             <option value="">None</option>{patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>{n.data.pattern && <p className="hintline">{patternOf(n.data.pattern)!.hint}</p>}</>}
-        <label htmlFor="d-notes">Notes</label><textarea id="d-notes" rows={4} value={n.data.notes ?? ''} onChange={(e) => S.patch(n.id, { notes: e.target.value })} />
-        {box?.type === 'area' && <><h3>Runs in</h3><ul className="links"><li><button data-do="runs-in" onClick={() => S.select([box.id])}><b>{box.data.label}</b></button></li></ul></>}
-        {n.type === 'area' && inside.length > 0 && <><h3>Inside it</h3><ul className="links inside-it">{inside.map((m) => <li key={m.id}><button onClick={() => { if (plain && !seen.nodes.some((x) => x.id === m.id)) S.setPlain(false); S.select([m.id]) }}><b>{m.data.label}</b>: {kindOf(m.data.kind).name}</button></li>)}</ul></>}
+          </select></div>{n.data.pattern && <p className="hintline">{patternOf(n.data.pattern)!.hint}</p>}</>}
+        {n.type === 'project' && <fieldset><legend>Color</legend><div className="swatches">{colors.map((c) => <button key={c} aria-label={`Color ${c}`} aria-pressed={n.data.color === c} style={{ background: c }} onClick={() => S.patch(n.id, { color: c })} />)}</div></fieldset>}
+        {(box?.type === 'area' || inside.length > 0 || before.length > 0 || after.length > 0) && <div className="part-of">
         {steps('Comes before', before, 'source')}{steps('Comes after', after, 'target')}
-      </> : <h2>{picked.length} selected</h2>}
-      {n?.type === 'project' && flowing && seenRow.length > 1 && <><h3>Place among the projects</h3><div className="row">
-        <button data-do="earlier" disabled={place === 0} onClick={() => S.reorder(n.id, seenRow[place - 1])}>{across ? 'Move left' : 'Move up'}</button><button data-do="later" disabled={place === seenRow.length - 1} onClick={() => S.reorder(n.id, seenRow[place + 2])}>{across ? 'Move right' : 'Move down'}</button></div></>}
-      {n?.type === 'project' && <><h3>Undo what changed in it</h3><button data-do="put-back-ask" onClick={() => usePutBack.setState({ ask: { project: n.id } })}>Put it back to how it was…</button></>}
-      {n?.type === 'part' && cameFrom(nodes, n) && <button data-do="bring-back" onClick={() => usePutBack.setState({ ask: { project: cameFrom(nodes, n)!.id, node: n.id } })}>Bring it back to {n.data.from}…</button>}
-      {n?.type === 'project' && row.length > 1 && <><h3>Work on it apart</h3><button data-do="own-window" title="The same board. Drag components from one window to the other" onClick={() => void projectApart(n).catch(oops)}>Open in its own window</button><button data-do="own-board" onClick={() => void ownBoard(n).catch(oops)}>Copy to a board of its own</button></>}
-      {n?.type === 'project' && <><h3>Start a new project from this one</h3><div className="row"><button data-do="begin-structure" onClick={() => { S.begin(n.id, true); void fit() }}>Structure only</button><button data-do="begin-all" onClick={() => { S.begin(n.id, false); void fit() }}>Everything</button></div></>}
-      {movable && <><h3>Take it to another project</h3>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
-      <div className="send"><span>A new project</span><button onClick={() => { give(ids, S.addProject(), false) }}>Move</button><button onClick={() => { give(ids, S.addProject(), true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(ids, o.id, false)}>Move</button><button onClick={() => give(ids, o.id, true)}>Copy</button></div>)}</>}
-      <div className="row">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" data-do="remove" onClick={() => removeSeen(ids, [])}>Remove</button></div>
+        {box?.type === 'area' && <><h3>Runs in</h3><ul className="links"><li><button data-do="runs-in" onClick={() => S.select([box.id])}><i className="box-dot" /><b>{box.data.label}</b></button></li></ul></>}
+        {n.type === 'area' && inside.length > 0 && <><h3>Inside it</h3><ul className="links inside-it">{inside.map((m) => <li key={m.id}><button onClick={() => { if (plain && !seen.nodes.some((x) => x.id === m.id)) S.setPlain(false); goTo(m.id) }}><i className={cat(m.id)} /><b>{m.data.label}</b><span> {kindOf(m.data.kind).name}</span></button></li>)}</ul></>}
+        </div>}
+        <label htmlFor="d-notes">Notes</label><textarea id="d-notes" rows={4} value={n.data.notes ?? ''} onChange={(e) => S.patch(n.id, { notes: e.target.value })} />
+      </>}
+      {n?.type === 'part' && cameFrom(nodes, n) && <div className="acts">{act('bring-back', 'undo', `Bring it back to ${n.data.from}…`, () => usePutBack.setState({ ask: { project: cameFrom(nodes, n)!.id, node: n.id } }))}</div>}
+      {n?.type === 'project' && <>
+        {(flowing && seenRow.length > 1 || !only && seenRow.length > 1) && <><h3>On the board</h3><div className="acts">
+          {flowing && <>{act('earlier', across ? 'left' : 'first', across ? 'Move left' : 'Move up', () => S.reorder(n.id, seenRow[place - 1]), { off: place === 0 })}{act('later', across ? 'right' : 'last', across ? 'Move right' : 'Move down', () => S.reorder(n.id, seenRow[place + 2]), { off: place === seenRow.length - 1 })}</>}
+          {!only && act('hide', 'hide', 'Hide it in this window', () => hide([...hidden, n.id]), { title: 'It stays on the board. Its name at the top brings it back' })}</div></>}
+        {row.length > 1 && <><h3>Work on it apart</h3><div className="acts">{act('own-window', 'board', 'Open in its own window', () => void projectApart(n).catch(oops), { title: 'The same board. Drag components from one window to the other' })}{act('own-board', 'twice', 'Copy to a board of its own', () => void ownBoard(n).catch(oops))}</div></>}
+        <h3>Start a new project from this one</h3><div className="acts">{act('begin-structure', 'open', 'From its structure', () => { S.begin(n.id, true); void fit() }, { title: 'Only the resources and how they connect' })}{act('begin-all', 'twice', 'From all of it', () => { S.begin(n.id, false); void fit() })}</div>
+        <h3>Undo what changed in it</h3><div className="acts">{act('put-back-ask', 'undo', 'Put it back to how it was…', () => usePutBack.setState({ ask: { project: n.id } }))}</div></>}
+      {movable && <details className="fold" key={n ? 'one' : 'several'} open={!n || undefined}><summary data-do="take-to">Copy or move to another project</summary>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
+      <div className="send"><span>A new project</span><button onClick={() => { give(ids, S.addProject(), false) }}>Move</button><button onClick={() => { give(ids, S.addProject(), true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(ids, o.id, false)}>Move</button><button onClick={() => give(ids, o.id, true)}>Copy</button></div>)}</details>}
+      <div className="foot">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" data-do="remove" title="Del" onClick={() => removeSeen(ids, [])}>Remove</button></div>
     </aside>
   )
 }
@@ -183,20 +199,22 @@ function Files({ ask }: { ask(title: string, value: string, go: (v: string) => P
             {!shows.includes(f.name) && shows.length < 4 && <button data-do="beside" aria-label={`Show ${f.name} beside this board`} title="Show beside this board" onClick={() => run(async () => { await D.flush(); go([...(framed ? shows : [D.name!]), f.name]) })}><svg viewBox="0 0 20 20"><rect x="2" y="4" width="16" height="12" rx="2" /><path d="M10 4v12" /></svg></button>}</span>}
         </li>)}</ul>
         {framed && <button data-do="alone" onClick={() => run(async () => { await D.flush(); go([D.name!]) })}>Show only this board</button>}
+        <button onClick={() => run(() => ask('Name the new board', free('New board'), async (v) => { await D.make(v, { nodes: [], edges: [] }); useBoard.getState().addProject(); await fit() }))}>New board</button>
+        <button onClick={() => run(async () => { await D.make(free('Example'), example()); await fit() })}>New from the example</button>
+        <button onClick={() => pick.current!.click()}>Import a board file</button>
+        <hr />
+        <h3>This board</h3>
+        <button onClick={() => run(() => ask('Rename this board', D.name ?? '', (v) => D.rename(v)))}>Rename</button>
+        <button onClick={() => run(save)}>Export a copy</button>
+        <button onClick={() => run(async () => { const p = await picture(); download(p.url, `${D.name}.png`) })}>Save as a picture</button>
+        <button className="danger" onClick={() => run(async () => { const n = D.name!; if (confirm(`Move “${n}” and its versions to the .trash folder?`)) { await D.remove(n); await fit() } })}>Delete</button>
         <hr />
         <h3 data-tour="folders">Claude works on this board from</h3>
         {mine.map((f) => <div className="folder" key={f.folder}><code>{f.folder}</code><button aria-label={`Stop Claude in ${f.folder} from using this board`} onClick={() => void unpair(f)}>Remove</button></div>)}
         {!mine.length && <p>No folder yet. Start Claude in a project folder and mention the board. It asks which board belongs there.</p>}
         <hr />
-        <button onClick={() => run(() => ask('Name the new board', free('New board'), async (v) => { await D.make(v, { nodes: [], edges: [] }); useBoard.getState().addProject(); await fit() }))}>New board</button>
-        <button onClick={() => run(async () => { await D.make(free('Example'), example()); await fit() })}>New from the example</button>
-        <button onClick={() => pick.current!.click()}>Import a board file</button>
-        <button onClick={() => run(save)}>Export a copy</button>
-        <button onClick={() => run(async () => { const p = await picture(); download(p.url, `${D.name}.png`) })}>Save as a picture</button>
-        <hr />
-        <button onClick={() => run(() => ask('Rename this board', D.name ?? '', (v) => D.rename(v)))}>Rename</button>
-        <button className="danger" onClick={() => run(async () => { const n = D.name!; if (confirm(`Move “${n}” and its versions to the .trash folder?`)) { await D.remove(n); await fit() } })}>Delete</button>
         <button data-do="tours" onClick={() => run(showTours)}>Guided tours</button>
+        <button data-do="keys" onClick={() => run(showKeys)}>Keys and mouse</button>
         <button data-do="check-updates" onClick={() => run(() => look(true))}>Check for updates{version && <small> Version {version}</small>}</button>
         <p>Files stay on this computer:<br /><code>{D.folder}</code></p>
         <input ref={pick} hidden type="file" accept=".json" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) run(async () => {
@@ -229,14 +247,14 @@ function Toast() {
 }
 
 function Find() {
-  const [q, setQ] = useState(''), nodes = useBoard((s) => s.nodes), flow = useReactFlow()
+  const [q, setQ] = useState(''), [i, setI] = useState(0), nodes = useBoard((s) => s.nodes), flow = useReactFlow()
   const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open), plain: useBoard((s) => s.plain), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }).nodes
   const hits = q.trim() ? on.filter((n) => `${n.data.label} ${n.data.detail ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
   const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); if (view === 'services') useBoard.getState().setView('flow'); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
   return (
     <div className="find">
-      <input id="find-board" type="search" placeholder="Find on the board" aria-label="Find on the board" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) go(hits[0]); if (e.key === 'Escape') setQ('') }} />
-      {q.trim() && <ul>{hits.map((n) => <li key={n.id}><button onClick={() => go(n)}><b>{n.data.label}</b><small>{projectOf(nodes, n.id)?.data.label}</small></button></li>)}{!hits.length && <li className="none">Nothing found</li>}</ul>}
+      <input id="find-board" type="search" placeholder="Find on the board" aria-label="Find on the board" title="Find on the board (Ctrl+F)" value={q} onChange={(e) => { setQ(e.target.value); setI(0) }} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && hits.length) { e.preventDefault(); setI((i + by + hits.length) % hits.length) } if (e.key === 'Enter' && hits[0]) { go(hits[i] ?? hits[0]); e.currentTarget.blur() } if (e.key === 'Escape') { setQ(''); e.currentTarget.blur() } }} />
+      {q.trim() && <ul>{hits.map((n, k) => <li key={n.id}><button aria-current={k === i} onClick={() => go(n)}><b>{n.data.label}</b><small>{projectOf(nodes, n.id)?.data.label}</small></button></li>)}{!hits.length && <li className="none">Nothing found</li>}</ul>}
     </div>
   )
 }
@@ -312,32 +330,35 @@ function Held() {
 function Toolbar() {
   const across = useBoard((s) => s.across), several = useBoard((s) => within(s).nodes.filter((n) => n.type === 'project').length > 1)
   const { view, plain, mode, follow, tools, readOnly } = useBoard(), S = useBoard.getState(), flow = view === 'flow'
-  const pick = (on: boolean, text: string, title: string, go: () => void, key: string) => <button key={key} data-take={key} aria-pressed={on} title={title} onClick={go}>{text}</button>
+  const pick = (on: boolean, text: string, title: string, go: () => void, key: string, icon?: 'rows' | 'columns') => <button key={key} data-take={key} aria-pressed={on} aria-label={icon && text} title={icon ? `${text}. ${title}` : title} onClick={go}>{icon && <Icon id={icon} />}{icon ? <span>{text}</span> : text}</button>
+  const choice = (on: boolean, text: string, what: string, go: () => void, key: string) => <button key={key} data-take={key} aria-pressed={on} onClick={go}><b>{text}</b><small>{what}</small></button>
   return (
-    <div className="toolbar">
+    <div className="tools">
       {flow && <fieldset className="mode"><legend>What to show</legend>
         {pick(!plain, 'Everything', 'All components, with their details', () => { S.setPlain(false); void fit() }, 'everything')}
         {pick(plain, 'Structure only', 'Only the resources and how they connect, without tools, code and details', () => { S.setPlain(true); void fit() }, 'structure')}
       </fieldset>}
-      {flow && several && <fieldset className="mode"><legend>How projects are placed</legend>
-        {pick(!across, 'Stacked', 'Projects one below the other. Drag a project by its name to change the order.', () => { S.setAcross(false); void fit() }, 'stacked')}
-        {pick(across, 'Side by side', 'Projects next to each other. Drag a project by its name to change the order.', () => { S.setAcross(true); void fit() }, 'across')}
+      {flow && several && <fieldset className="mode placing"><legend>How projects are placed</legend>
+        {pick(!across, 'Stacked', 'Projects one below the other. Drag a project by its name to change the order.', () => { S.setAcross(false); void fit() }, 'stacked', 'rows')}
+        {pick(across, 'Side by side', 'Projects next to each other. Drag a project by its name to change the order.', () => { S.setAcross(true); void fit() }, 'across', 'columns')}
       </fieldset>}
       {!(plain && flow) && <PatternBar />}
-      {!readOnly && <div className="take"><span>Drag to another project:</span>
-        <fieldset className="mode"><legend>Copy or move</legend>
-          {pick(mode === 'copy', 'Copy', 'The original stays. Hold Alt to move instead.', () => S.setMode('copy'), 'copy')}
-          {pick(mode === 'move', 'Move', 'Takes it out of its project. Hold Alt to copy instead.', () => S.setMode('move'), 'move')}
+      {!readOnly && <Drop id="drag-options" title="What happens when you drag something to another project" label={<><Icon id={mode === 'copy' ? 'copy' : 'move'} /><span>Drag to {mode === 'copy' ? 'copy' : 'move'}{flow && follow && <span className="wide"> with what follows</span>}</span></>}>
+        <h3>When you drag to another project</h3>
+        <fieldset><legend>Copy or move</legend>
+          {choice(mode === 'copy', 'Copy', 'The original stays', () => S.setMode('copy'), 'copy')}
+          {choice(mode === 'move', 'Move', 'Takes it out of its project', () => S.setMode('move'), 'move')}
         </fieldset>
-        {flow && <fieldset className="mode"><legend>How much to take</legend>
-          {pick(!follow, 'Just it', 'Only the component you drag', () => S.setTake({ follow: false }), 'one')}
-          {pick(follow, 'With what follows', 'Also everything that comes after it', () => S.setTake({ follow: true }), 'follow')}
+        {flow && <fieldset><legend>How much to take</legend>
+          {choice(!follow, 'Just it', 'Only the component you drag', () => S.setTake({ follow: false }), 'one')}
+          {choice(follow, 'With what follows', 'Also everything that comes after it', () => S.setTake({ follow: true }), 'follow')}
         </fieldset>}
-        {flow && plain && mode === 'copy' && <fieldset className="mode"><legend>Tools inside</legend>
-          {pick(!tools, 'Without tools', 'Only the resources you see', () => S.setTake({ tools: false }), 'bare')}
-          {pick(tools, 'With tools', 'Also the tools and code inside them', () => S.setTake({ tools: true }), 'tools')}
+        {flow && plain && mode === 'copy' && <fieldset><legend>Tools inside</legend>
+          {choice(!tools, 'Without tools', 'Only the resources you see', () => S.setTake({ tools: false }), 'bare')}
+          {choice(tools, 'With tools', 'Also the tools and code inside them', () => S.setTake({ tools: true }), 'tools')}
         </fieldset>}
-      </div>}
+        <p>Hold Alt when you let go to {mode === 'copy' ? 'move' : 'copy'} instead.</p>
+      </Drop>}
     </div>
   )
 }
@@ -345,15 +366,15 @@ function Toolbar() {
 /** The patterns on this board. Choosing one lights up the parts that use it. */
 function PatternBar() {
   const { nodes } = within({ nodes: useBoard((s) => s.nodes), edges: useBoard((s) => s.edges), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }), spot = useBoard((s) => s.spot), S = useBoard.getState()
-  const used = patterns.map((p) => ({ ...p, n: nodes.filter((n) => n.data.pattern === p.id).length })).filter((p) => p.n)
+  const used = patterns.map((p) => ({ ...p, n: nodes.filter((n) => n.data.pattern === p.id).length })).filter((p) => p.n), on = used.find((p) => p.id === spot)
   if (!used.length) return null
-  return (
-    <div className="patternbar" role="group" aria-label="Design patterns">
-      <b>Patterns</b>
-      {used.map((p) => <button key={p.id} data-pattern={p.id} aria-pressed={spot === p.id} title={p.hint} onClick={() => S.setSpot(spot === p.id ? undefined : p.id)}><PatternIcon id={p.id} />{p.name}<small>{p.n}</small></button>)}
-      {spot && <span>{patternOf(spot)?.hint}</span>}
-    </div>
-  )
+  return <>
+    <Drop id="patterns" on={!!on} title={on ? on.hint : 'The design patterns on this board. Choose one to see where it is used'} label={on ? <><PatternIcon id={on.id} /><span>{on.name}</span></> : <><Icon id="spot" /><span>Patterns</span><small>{used.length}</small></>}>
+      <h3>Show where a pattern is used</h3>
+      <div role="group" aria-label="Design patterns">{used.map((p) => <button key={p.id} data-pattern={p.id} aria-pressed={spot === p.id} onClick={() => S.setSpot(spot === p.id ? undefined : p.id)}><b><PatternIcon id={p.id} />{p.name}<small>{p.n}</small></b><small>{p.hint}</small></button>)}</div>
+    </Drop>
+    {on && <button className="icon" data-do="spot-off" aria-label="Show all components again" title="Show all components again (Esc)" onClick={() => S.setSpot()}><Icon id="close" /></button>}
+  </>
 }
 
 /** Typing in a field, where the keys belong to the text. After choosing from a list, Ctrl keys work on the board again. */
@@ -388,10 +409,14 @@ function pasteText(text: string) {
     if (!B.paste(text, B.view === 'boxes' && over && (!B.only || boxAt(projectsShown(), over)) ? { at: over } : { to })) B.say('That could not be pasted.')
 }
 
+/** The components take a quarter of a narrow window, so there they start hidden. What the person chose is remembered, for wide and narrow windows apart. */
+const wide = () => innerWidth > 1100 && !framed, shelfKey = () => `shelf-${wide() ? 'wide' : 'narrow'}`
+const shelfWas = () => { try { return (localStorage.getItem(shelfKey()) ?? (wide() ? 'yes' : 'no')) === 'yes' } catch { return wide() } }
+
 export function App() {
   const { nodes, edges, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), across = useBoard((s) => s.across), only = useBoard((s) => s.only), hidden = useBoard((s) => s.hidden), board = useMemo(() => shown({ nodes, edges, view, open, plain, across, only, hidden }), [nodes, edges, view, open, plain, across, only, hidden]), isOpen = !!opened({ nodes, edges, view, open })
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
-  const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(() => innerWidth > (S.only ? 1200 : 800) && !framed), [dead, setDead] = useState('')
+  const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(shelfWas), [dead, setDead] = useState('')
   const alt = useRef(false), started = useRef(false)
   stage.flow = flow
   hooks.toBoard = (x, y) => flow.screenToFlowPosition({ x, y })
@@ -422,7 +447,11 @@ export function App() {
       if (e.type === 'keyup') return
       const cmd = e.ctrlKey || e.metaKey, typing = typingIn(e.target, cmd), k = e.key.toLowerCase(), B = useBoard.getState()
       if (cmd && k === 's') { e.preventDefault(); if (!B.readOnly) void useDisk.getState().keep('Saved version').then(() => B.say('Version saved')).catch(oops); return }
-      if (typing || B.readOnly) return
+      if (e.key === 'Escape' && (closeDrops() || (e.target instanceof Element && e.target.closest('.rightmenu')))) return
+      if (cmd && k === 'f' && B.view !== 'services' && !document.querySelector('dialog[open]')) { e.preventDefault(); document.querySelector<HTMLInputElement>('#find-board')?.select(); return }
+      if (typing) return
+      if (e.key === '?') { e.preventDefault(); showKeys(); return }
+      if (B.readOnly) return
       const ids = B.nodes.filter((n) => n.selected).map((n) => n.id)
       if (cmd && k === 'z') { e.preventDefault(); e.shiftKey ? B.redo() : B.undo() }
       else if (cmd && k === 'y') { e.preventDefault(); B.redo() }
@@ -431,7 +460,7 @@ export function App() {
       else if (cmd && k === 'a') { e.preventDefault(); if (!opened(B)) B.select(graph(B).nodes.filter((n) => n.type === 'part').map((n) => n.id)) }
       else if (B.view === 'boxes' && ids.length && !cmd && !e.altKey && arrows[e.key]) { e.preventDefault(); e.stopPropagation(); const [x, y] = arrows[e.key], far = e.shiftKey ? 40 : 10; B.nudge(ids, x * far, y * far) }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSeen(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
-      else if (e.key === 'Escape') { if (cancelPick()) return; if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else B.setSpot() }
+      else if (e.key === 'Escape') { if (cancelPick()) return; if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else if (ids.length || B.edges.some((x) => x.selected)) B.select([]); else B.setSpot() }
     }
     const move = (e: PointerEvent) => { mouse.x = e.clientX; mouse.y = e.clientY }, clips = ['copy', 'cut', 'paste'] as const
     addEventListener('keydown', key, true); addEventListener('keyup', key, true); addEventListener('pointermove', move, true); clips.forEach((c) => document.addEventListener(c, onClipboard))
@@ -475,35 +504,56 @@ export function App() {
   useEffect(() => { if (!gliding) return; const id = setTimeout(() => setGliding(false), 550); return () => clearTimeout(id) }, [gliding, size0])
   const dot = useViewportStore((s) => Math.round(Math.min(3, Math.max(1, 0.75 / s.transform[2])) * 4) / 4), picking2 = useMenu((s) => !!s.pick)
   const projects = useMemo(() => { const by = new Map(board.nodes.map((n) => [n.id, n])); return inOrder(nodes).flatMap((n) => by.get(n.id) ?? []) }, [board, nodes])
+  const showShelf = (on: boolean) => { setShelf(on); try { localStorage.setItem(shelfKey(), on ? 'yes' : 'no') } catch { /* fine */ } }
+  // The details take room from the board. What was just selected moves along when they open over it, and what was chosen in them comes into sight.
+  const wasOpen = useRef(false)
+  const one = useBoard((s) => { const on = s.nodes.filter((n) => n.selected); return on.length === 1 && on[0].type === 'part' && s.view !== 'services' && !opened(s) ? on[0].id : undefined })
+  useEffect(() => {
+    const found = seek; seek = false
+    if (!one || practising || (wasOpen.current && !found) || useCursor.getState().on) return
+    const id = setTimeout(() => {
+      const at = document.querySelector(`.react-flow__node[data-id="${CSS.escape(one)}"]`)?.getBoundingClientRect(), s = document.querySelector('.react-flow')!.getBoundingClientRect(), d = document.querySelector('.details')?.getBoundingClientRect()
+      if (!at || useBoard.getState().held) return
+      const bottom = d && d.left <= s.left + 1 ? d.top : s.bottom, into = (from: number, to: number, a: number, b: number) => (to > b ? b - 24 - to : found && from < a ? a + 24 - from : 0), dx = into(at.left, at.right, s.left, s.right), dy = into(at.top, at.bottom, s.top, bottom), v = flow.getViewport()
+      if ((dx || dy) && at.width < s.width - 60) void flow.setViewport({ ...v, x: v.x + dx, y: v.y + dy }, { duration: 300, interpolate: 'linear' })
+    }, 60)
+    return () => clearTimeout(id)
+  }, [one])
+  useEffect(() => { wasOpen.current = nodes.some((n) => n.selected) || edges.some((e) => e.selected) })
   const zoomTo = (n: BNode) => { if (view === 'services') { document.querySelector(`.services [data-project="${CSS.escape(n.id)}"]`)?.scrollIntoView({ behavior: 'smooth' }); return }
     const s = size(n); void flow.fitBounds({ x: n.position.x, y: n.position.y - 50, width: s.w, height: s.h + 50 }, { duration: 450, padding: 0.04 }) }
   if (dead) return <main className="dead"><h1>The board could not be opened</h1><p>{dead}</p><button className="solid" onClick={() => location.reload()}>Try again</button></main>
   return (
     <div className="app">
       <header>
-        <button className="icon" data-tour="shelf" aria-label="Show or hide components" aria-pressed={shelf} onClick={() => setShelf(!shelf)}><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2" /><path d="M8 3v14" /></svg></button>
+        <button className="icon" data-tour="shelf" aria-label="Show or hide components" title={shelf ? 'Hide the components' : 'Show the components you can add'} aria-pressed={shelf} onClick={() => showShelf(!shelf)}><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2" /><path d="M8 3v14" /></svg></button>
         <Files ask={(title, value, go) => setAsk({ title, value, go })} />
         <span className={`saved ${disk.state}`} title={disk.problem}>{disk.looking ? 'Old version' : disk.state === 'saved' ? 'Saved' : disk.state === 'saving' ? 'Saving' : 'Not saved'}</span>
-        <UpdateButton />
-        <nav aria-label="Projects">
-          {only && <button data-do="whole-board" title="This window shows one project. Show all of them here" onClick={() => { S.setOnly(); void fit() }}>Whole board</button>}
-          {!only && <button onClick={() => { if (view === 'services') document.querySelector('.services')?.scrollTo({ top: 0, behavior: 'smooth' }); else void fit() }}>All</button>}
-          {projects.map((p) => <button key={p.id} onClick={() => zoomTo(p)}><i style={{ background: p.data.color }} />{p.data.label}</button>)}
-          {offProjects.map((p) => <button key={p.id} className="off" data-show={p.id} title={`${p.data.label} is hidden. Click to show it`} aria-label={`Show ${p.data.label}`} onClick={() => hide(hidden.filter((id) => id !== p.id))}><i style={{ background: p.data.color }} />{p.data.label}</button>)}
-          {!only && <button data-do="add-project" disabled={readOnly} onClick={() => { S.addProject(); void fit() }}>+ Project</button>}
-        </nav>
-        <Find />
-        <fieldset className="mode" data-tour="views"><legend>View</legend>
+        <fieldset className="mode views" data-tour="views"><legend>View</legend>
           <button data-view="flow" aria-pressed={view === 'flow'} title="What comes before what, from left to right" onClick={() => { S.setView('flow'); void fit() }}>Flow</button>
           <button data-view="services" aria-pressed={view === 'services'} title="Everything that does work: what starts it, what it does and what it touches" onClick={() => S.setView('services')}>Services</button>
           <button data-view="boxes" aria-pressed={view === 'boxes'} title="Where each part runs. Drag parts to arrange them." onClick={() => { S.setView('boxes'); void fit() }}>Boxes</button>
         </fieldset>
+        <UpdateButton />
+        <i className="gap" />
+        <Find />
         <button className="icon" data-do="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length || readOnly} onClick={S.undo}><svg viewBox="0 0 20 20"><path d="M7 4L3 8l4 4M3 8h9a5 5 0 0 1 0 9H8" /></svg></button>
         <button className="icon" data-do="redo" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length || readOnly} onClick={S.redo}><svg viewBox="0 0 20 20"><path d="M13 4l4 4-4 4M17 8H8a5 5 0 0 0 0 9h4" /></svg></button>
         <button data-do="versions" aria-pressed={history} onClick={() => { if (history && disk.looking) void disk.look().catch(oops); setHistory(!history); void disk.loadVersions().catch(oops) }}>Versions</button>
         <button className="icon" data-do="tours" aria-label="Guided tours" title="Guided tours: learn by doing, on a practice board" onClick={showTours}><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" /><path d="M7.600 7.700a2.400 2.400 0 1 1 3.400 2.200c-.7.35-1 .8-1 1.600M10 14.200v.1" /></svg></button>
+        <div className="toolbar">
+          <nav aria-label="Projects">
+            <div className="tabs" onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY }}>
+            {only && <button data-do="whole-board" title="This window shows one project. Show all of them here" onClick={() => { S.setOnly(); void fit() }}>Whole board</button>}
+            {!only && <button onClick={() => { if (view === 'services') document.querySelector('.services')?.scrollTo({ top: 0, behavior: 'smooth' }); else void fit() }} title={view === 'services' ? 'Back to the top' : 'Fit all projects in the window'}>All</button>}
+            {projects.map((p) => <span className="tab" key={p.id} onContextMenu={(e) => menu(e, { node: p.id })}><button title={`Go to ${p.data.label}`} onClick={() => zoomTo(p)}><i style={{ background: p.data.color }} /><span>{p.data.label}</span></button><MoreButton name={p.data.label} what={{ node: p.id }} more={menu} /></span>)}
+            {offProjects.map((p) => <button key={p.id} className="off" data-show={p.id} title={`${p.data.label} is hidden. Click to show it`} aria-label={`Show ${p.data.label}`} onClick={() => hide(hidden.filter((id) => id !== p.id))}><Icon id="hide" /><span>{p.data.label}</span></button>)}
+            </div>
+            {!only && <button data-do="add-project" disabled={readOnly} onClick={() => { S.addProject(); void fit() }}>+ Project</button>}
+          </nav>
+          {view !== 'services' && nodes.length > 0 && <Toolbar />}
+        </div>
       </header>
-      {view !== 'services' && <Toolbar />}
       <div className="body">
         {shelf && !readOnly && view !== 'services' && <Library pick={() => setPicking(true)} />}
         <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${across && view === 'flow' ? 'across' : ''} ${gliding ? 'gliding' : ''} ${picking2 ? 'choosing' : ''} ${far ? 'far' : ''}`} style={{ '--dot': dot } as CSSProperties} onPointerDownCapture={(e) => { getSelection()?.removeAllRanges(); mouse.down = { x: e.clientX, y: e.clientY }; mouse.was = useBoard.getState().nodes.filter((n) => n.selected).map((n) => n.id) }} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
@@ -544,15 +594,20 @@ export function App() {
             deleteKeyCode={null} minZoom={0.08} maxZoom={2.2} fitView proOptions={{ hideAttribution: false }}>
             <Background variant={BackgroundVariant.Dots} gap={24} size={1.6} />
             <Controls showInteractive={false} />
-            <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'project' ? (n.data as BNode['data']).color ?? '#888' : n.type === 'area' ? '#ffffff66' : '#ffffffcc')} nodeStrokeWidth={0} />
+            {nodes.length > 0 && <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'project' ? (n.data as BNode['data']).color ?? '#888' : n.type === 'area' ? '#ffffff66' : '#ffffffcc')} nodeStrokeWidth={0} />}
           </ReactFlow>
           {view === 'services' && <Services />}
-          {!nodes.length && disk.name && <div className="blank"><h1>This board is empty</h1><p>Add a project, then drag components into it.</p><button className="solid" onClick={() => { S.addProject(); void fit() }}>Add a project</button><button onClick={() => setPicking(true)}>Start from a library</button></div>}
+          {!nodes.length && disk.name && <div className="blank"><h1>This board is empty</h1><p>How do you want to begin?</p>
+            <div className="begin">
+              <button data-do="begin-library" onClick={() => setPicking(true)}><Icon id="all" /><b>Start from a library</b><small>A ready-made architecture, such as LangGraph. Change what you like.</small></button>
+              <button data-do="begin-project" onClick={() => { S.addProject(); showShelf(true); void fit() }}><Icon id="add" /><b>Add a project</b><small>Begin with nothing, and drag components into it from the left.</small></button>
+              <button data-do="begin-tour" onClick={showTours}><Icon id="open" /><b>Take a tour</b><small>Learn by doing, on a made-up board. The first one has 5 steps.</small></button>
+            </div></div>}
           {disk.looking && <div className="old" role="status"><span>You are looking at <b>{disk.looking.label}</b>, {when(disk.looking.time)}</span><button onClick={() => void disk.look().then(fit).catch(oops)}>Back to now</button><button className="solid" data-do="go-back" onClick={() => void disk.restore(disk.looking!.id).then((l) => S.say(`Went back to ${l}. The newer state is kept in the list.`)).catch(oops)}>Go back to this version</button></div>}
           {disk.state === 'failed' && <div className="old warn" role="alert">{disk.problem}</div>}
           <Toast />
         </main>
-        {history ? <Versions close={() => setHistory(false)} /> : !readOnly && <Details />}
+        {history ? <Versions close={() => setHistory(false)} /> : !readOnly && <Details hide={hide} more={menu} />}
       </div>
       {ask && <Ask q={ask} done={() => setAsk(undefined)} />}
       {picking && <LibraryPicker done={() => setPicking(false)} added={() => {
@@ -561,6 +616,7 @@ export function App() {
         setTimeout(() => { const n = shown().nodes.find((m) => m.type === 'project' && m.selected); if (n) zoomTo(n) }, 150)
       }} />}
       <Tours />
+      <Keys />
       <UpdateNotice />
       <UpdateDialog />
       <Held />

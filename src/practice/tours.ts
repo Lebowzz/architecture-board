@@ -45,7 +45,7 @@ export const tours: Tour[] = [
         at: () => [{ on: '[data-kind="email"][data-area="false"]', say: 'Click “Email”, or drag it onto the project', side: 'right' }, { on: '[data-tour="shelf"]', say: 'Show the components first' }],
       },
       {
-        id: 'name', needs: 'part', title: 'Give it a name', why: `In the panel on the right, change “Name” to ${REMINDER}, then press Enter.`,
+        id: 'name', needs: 'part', title: 'Give it a name', why: `At the top of the panel on the right, change the name to ${REMINDER}, then press Enter.`,
         recap: 'Named, and saved. Every change is saved by itself, so there is no Save button to remember.',
         done: (n) => { const d = n.b.nodes.find((x) => x.id === n.made.part)?.data, l = d?.label.trim(); return !!d && !!l && (l.toLowerCase() === REMINDER.toLowerCase() || (n.typed && l !== kindOf(d.kind).name)) },
         at: (n) => [...(picked(n, n.made.part) ? [{ on: '#d-name', say: `Type “${REMINDER}”, then press Enter`, side: 'left' as const }] : []), { on: node(n.made.part), say: 'Click your new component' }],
@@ -106,9 +106,9 @@ export const tours: Tour[] = [
     end: 'You took part of one project into another, with everything it needs, and compared the two. The first project did not change.',
     steps: [
       {
-        id: 'follow', title: 'Take what follows, too', why: 'Bookings needs prices, a database and payments. At the top, choose “With what follows”, so they come along when you drag it.',
+        id: 'follow', title: 'Take what follows, too', why: 'Bookings needs prices, a database and payments. At the top, open “Drag to copy” and choose “With what follows”, so they come along when you drag it.',
         recap: 'Chosen. “Copy” is on as well, so the original stays where it is.',
-        done: (n) => n.b.follow, at: () => [{ on: take('follow'), say: 'Choose “With what follows”', side: 'below' }],
+        done: (n) => n.b.follow, at: () => [{ on: take('follow'), say: 'Choose “With what follows”', side: 'left' }, { on: doing('drag-options'), say: 'Open this first', side: 'below' }],
       },
       {
         id: 'drag', title: 'Drag Bookings to the new plan', why: 'Drag “Bookings” from Rentals today, and drop it on “Booking service” in Rentals next. It is then connected after that one.',
@@ -138,10 +138,10 @@ export const tours: Tour[] = [
         done: (n) => picked(n, 'today'), at: () => [{ on: `${node('today')} .boxhead`, say: 'Click the project’s name', side: 'below' }],
       },
       {
-        id: 'begin', title: 'Start a new project from it', why: 'On the right, under “Start a new project from this one”, press “Structure only”.',
+        id: 'begin', title: 'Start a new project from it', why: 'On the right, under “Start a new project from this one”, press “From its structure”.',
         recap: 'There it is: a new project with the same structure, ready for your changes.',
         done: (n) => { const p = fresh(n, 'project')[0]; return !!p && { project: p.id } },
-        at: (n) => [...(picked(n, 'today') ? [{ on: doing('begin-structure'), say: 'Press “Structure only”', side: 'left' as const }] : []), { on: `${node('today')} .boxhead`, say: 'Click the project’s name first', side: 'below' }],
+        at: (n) => [...(picked(n, 'today') ? [{ on: doing('begin-structure'), say: 'Press “From its structure”', side: 'left' as const }] : []), { on: `${node('today')} .boxhead`, say: 'Click the project’s name first', side: 'below' }],
       },
     ],
   },
