@@ -2,6 +2,7 @@
 // It is worked out from the connections. The places saved on the board are not touched.
 import dagre from '@dagrejs/dagre'
 import { withLines, type Decision } from './decisions'
+import { hiddenOf } from './options'
 import { pinsTall } from './fit'
 import { H, W } from './kinds'
 import { bent, type P } from './lines'
@@ -250,16 +251,16 @@ function flowBoard(b: Board, across: boolean): Board {
   return result
 }
 
-type Seen = Board & { view: View; open?: string; plain?: boolean; across?: boolean; only?: string; hidden?: string[]; decisions?: Decision[] }
+type Seen = Board & { view: View; open?: string; plain?: boolean; across?: boolean; only?: string; hidden?: string[]; peek?: string[]; decisions: Decision[] }
 
-let part: { nodes?: BNode[]; edges?: BEdge[]; only?: string; hidden?: string[]; out?: Board } = {}
-/** Leaves out the projects that are hidden, or all others in a window that shows only one. */
-export function within<T extends Board & { only?: string; hidden?: string[] }>(s: T): T {
-  const one = s.only && s.nodes.some((n) => n.id === s.only) ? s.only : undefined, off = one ? [] : s.hidden?.filter((id) => s.nodes.some((n) => n.id === id)) ?? []
+let part: { nodes?: BNode[]; edges?: BEdge[]; only?: string; off?: string; out?: Board } = {}
+/** Leaves out the projects that are hidden or were not chosen, or all others in a window that shows only one. */
+export function within<T extends Board & { decisions: Decision[]; only?: string; hidden?: string[]; peek?: string[] }>(s: T): T {
+  const one = s.only && s.nodes.some((n) => n.id === s.only) ? s.only : undefined, off = one ? [] : hiddenOf(s).filter((id) => s.nodes.some((n) => n.id === id)), key = off.join()
   if (!one && !off.length) return s
-  if (!part.out || part.nodes !== s.nodes || part.edges !== s.edges || part.only !== one || part.hidden !== s.hidden) {
+  if (!part.out || part.nodes !== s.nodes || part.edges !== s.edges || part.only !== one || part.off !== key) {
     const gone = withInside(s.nodes, off), ids = one ? withInside(s.nodes, [one]) : new Set(s.nodes.filter((n) => !gone.has(n.id)).map((n) => n.id))
-    part = { nodes: s.nodes, edges: s.edges, only: one, hidden: s.hidden, out: { nodes: s.nodes.filter((n) => ids.has(n.id)), edges: s.edges.filter((e) => ids.has(e.source) && ids.has(e.target)) } }
+    part = { nodes: s.nodes, edges: s.edges, only: one, off: key, out: { nodes: s.nodes.filter((n) => ids.has(n.id)), edges: s.edges.filter((e) => ids.has(e.source) && ids.has(e.target)) } }
   }
   return { ...s, ...part.out }
 }

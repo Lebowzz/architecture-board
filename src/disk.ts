@@ -88,7 +88,7 @@ export const useDisk = create<Disk>((set, get) => ({
     await get().flush()
     // Another board has other projects.
     if (get().name && get().name !== name) useBoard.getState().setOnly()
-    if (get().name !== name) useBoard.getState().setHidden(hiddenOn.get(name))
+    if (get().name !== name) { useBoard.getState().setHidden(hiddenOn.get(name)); useBoard.getState().setPeek([]) }
     const file = await api('GET', f(name))
     show(parseBoard(JSON.stringify(file.board)))
     set({ name: file.name, rev: file.rev, looking: undefined, state: 'saved', problem: undefined })

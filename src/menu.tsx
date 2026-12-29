@@ -1,4 +1,6 @@
 // The right-click menu, and choosing a second component for it: to connect to, or to take the place of.
+import { askCompare, openCompare, showOptions } from './compare'
+import { markedBy, setAside, shownAnyway } from './options'
 import { openDecision, turnInto, turnsInto } from './deciding'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
@@ -112,15 +114,21 @@ export function Menu(go: Do) {
   const back = (id: string) => item('undo', `Put ${B.nodes.find((m) => m.id === id)!.data.label} back to how it was…`, () => usePutBack.setState({ ask: { project: id } }))
   const others = inOrder(B.nodes).filter((m) => !ids.every((id) => projectOf(B.nodes, id)?.id === m.id))
   const send = (text: string, isCopy: boolean) => <div key={text} className="menuchips" role="group" aria-label={text}><small>{text}</small>{others.map((o) => <button key={o.id} role="menuitem" tabIndex={-1} aria-label={`${text} ${o.data.label}`} onClick={() => { close(); give(ids, o.id, isCopy) }}><i style={{ background: o.data.color }} />{o.data.label}</button>)}<button role="menuitem" tabIndex={-1} aria-label={`${text} a new project`} onClick={() => { close(); give(ids, B.addProject(), isCopy) }}>New project</button></div>
+  const hiding = !B.only && B.nodes.some((m) => B.hidden.includes(m.id)), aside = () => { const out = B.only ? [] : setAside(B); return out.length ? [item('all', 'Show what was not chosen', () => { showOptions(out); go.fit() })] : [] }
   let title: string
   if (raw?.type === 'project') {
     const row = inOrder(B.nodes).map((m) => m.id), seenRow = inOrder(within(B).nodes).map((m) => m.id), i = seenRow.indexOf(raw.id); title = raw.data.label
     rows.push(item('fit', 'Zoom to this project', () => go.zoomTo(stageNode(raw.id) ?? raw)), item('all', 'Show everything', go.fit))
-    if (!B.only && row.length > 1) rows.push(item('hide', 'Hide this project', () => go.hide([...B.hidden, raw.id]), { off: seenRow.length < 2 }))
-    if (!B.only && seenRow.length < row.length) rows.push(item('all', 'Show the hidden projects', () => go.hide([])))
+    // Shown, though another one was chosen: then hiding is the same in every window again.
+    const again = !B.only && shownAnyway(B.nodes, B.decisions, raw.id)
+    if (!B.only && row.length > 1) rows.push(again ? item('hide', 'Hide it again', () => { showOptions([raw.id], false); go.fit() }) : item('hide', 'Hide this project', () => go.hide([...B.hidden, raw.id]), { off: seenRow.length < 2 }))
+    rows.push(...aside(), ...(hiding ? [item('all', 'Show the hidden projects', () => go.hide([]))] : []))
     if (row.length > 1) rows.push(item('board', 'Open in its own window', () => go.apart(raw)), B.only ? item('all', 'Show the whole board', () => { B.setOnly(); go.fit() }) : item('open', 'Show only this project here', () => { B.setOnly(raw.id); go.fit() }))
     if (edit) {
       rows.push(item('note', 'Add a decision or note', () => writeNote(raw.id)))
+      const from = markedBy(B.decisions, raw.id)
+      if (from) rows.push(item('columns', 'Show the options side by side', () => openCompare(from.id)))
+      if (row.length > 1) rows.push(item('columns', 'Compare as options…', () => { const on = B.nodes.filter((m) => m.type === 'project' && m.selected).map((m) => m.id); askCompare(on.includes(raw.id) ? on : [raw.id]) }))
       if (B.view === 'flow' && row.length > 1 && !B.only) rows.push(item('first', B.across ? 'Move left' : 'Move up', () => B.reorder(raw.id, seenRow[i - 1]), { off: !i }), item('last', B.across ? 'Move right' : 'Move down', () => B.reorder(raw.id, seenRow[i + 2]), { off: i === seenRow.length - 1 }))
       line(); rows.push(item('open', 'New project from its structure', () => { B.begin(raw.id, true); go.fit() }), item('twice', 'New project from all of it', () => { B.begin(raw.id, false); go.fit() }), back(raw.id))
       if (row.length > 1) rows.push(item('board', 'Copy to a board of its own', () => go.ownBoard(raw)))
@@ -161,7 +169,8 @@ export function Menu(go: Do) {
     title = 'Board'
     if (edit) rows.push(item('paste', 'Paste', () => go.paste?.(), { key: 'Ctrl+V', off: !go.paste }))
     rows.push(item('all', 'Select all', () => B.select(seen.nodes.filter((m) => m.type === 'part').map((m) => m.id)), { key: 'Ctrl+A', off: !!opened(B) }), item('fit', 'Show everything', go.fit))
-    if (!B.only && within(B) !== B) rows.push(item('all', 'Show the hidden projects', () => go.hide([])))
+    if (hiding) rows.push(item('all', 'Show the hidden projects', () => go.hide([])))
+    rows.push(...aside())
     if (edit) { line(); rows.push(item('undo', 'Undo', B.undo, { key: 'Ctrl+Z', off: !B.past.length }), item('redo', 'Redo', B.redo, { key: 'Ctrl+Y', off: !B.future.length })) }
     line(); rows.push(item('keys', 'Keys and mouse', showKeys, { key: '?' }))
   }

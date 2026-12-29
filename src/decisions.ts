@@ -4,7 +4,7 @@ import { shownText } from './costs'
 import type { BNode, PinKind, Status } from './store'
 
 /** `id` is unique in its decision. `yes` and `no` are why, and why not. `project`: the project on the board that draws it. */
-export type Choice = { id: string; text: string; yes?: string; no?: string; project?: string }
+export type Choice = { id: string; text: string; yes?: string; no?: string; project?: string; /** Not chosen, but shown on the board anyway */ shown?: true }
 export type Turned = 'right' | 'partly' | 'wrong'
 /** An earlier answer, from before the question was asked again. Dates are like 2026-09-14. */
 export type Before = { answer: string; why?: string; date?: string; until?: string; turned?: Turned; learned?: string }
@@ -54,7 +54,7 @@ export function readDecisions(v: unknown): Decision[] {
     if (typeof d?.id !== 'string' || !d.id || seen.has(d.id)) return []
     const ids = new Set<string>(), choices = (Array.isArray(d.choices) ? d.choices : []).flatMap((c: any): Choice[] => {
       if (typeof c?.id !== 'string' || !c.id || ids.has(c.id) || !str(c.text)) return []
-      ids.add(c.id); return [bare({ id: c.id, text: c.text, yes: str(c.yes), no: str(c.no), project: str(c.project) })]
+      ids.add(c.id); return [bare({ id: c.id, text: c.text, yes: str(c.yes), no: str(c.no), project: str(c.project), shown: c.shown === true ? true as const : undefined })]
     })
     const one = (x: unknown) => (typeof x === 'string' && ids.has(x) ? x : undefined)
     const before = (Array.isArray(d.before) ? d.before : []).filter((b: any) => str(b?.answer)).map((b: any): Before => bare({ answer: b.answer, why: str(b.why), date: day(b.date), until: day(b.until), turned: turned(b.turned), learned: str(b.learned) }))
@@ -83,9 +83,22 @@ export function fromNotes(nodes: BNode[], had: Decision[] = []): { nodes: BNode[
   return { nodes: made.length ? next : nodes, decisions: [...had, ...made] }
 }
 
+/** A choice that is drawn has the name of its project, also after that is renamed. The last name stays when the project goes. */
+export function named(list: Decision[], nodes: BNode[]): Decision[] {
+  let changed = false
+  const next = list.map((d) => {
+    if (!d.choices.some((c) => c.project)) return d
+    let other = false
+    const choices = d.choices.map((c) => { const text = c.project && nodes.find((n) => n.id === c.project)?.data.label.trim(); if (!text || text === c.text) return c; other = true; return { ...c, text } })
+    if (other) changed = true
+    return other ? { ...d, choices } : d
+  })
+  return changed ? next : list
+}
 const names: Partial<Record<Status, string>> = { keep: 'Keep', rework: 'Rework', drop: 'Drop', new: 'New' }
 /** After components changed: what a decision was about keeps its name when it goes, and a reason belongs to the status there is now. */
 export function follow(list: Decision[], old: BNode[], now: BNode[]): Decision[] {
+  list = named(list, now)
   let changed = false
   const next = list.map((d) => {
     if (!d.on) return d
@@ -130,7 +143,8 @@ export const again = (d: Decision): Decision => (pickOf(d) ? bare({ ...d, picked
 export function settled(was: Decision | undefined, d: Decision): Decision {
   if (was && pickOf(was)?.id === pickOf(d)?.id) return d
   const next = was && pickOf(was) && (d.turned || d.learned) ? { ...d, turned: undefined, learned: undefined, look_back: undefined, before: [earlier(was), ...(d.before ?? [])] } : d
-  return bare({ ...next, date: today(), look_back: pickOf(next) ? next.look_back : undefined })
+  // Who chooses anew starts with a clean board, so what was shown again before goes along with the choice.
+  return bare({ ...next, choices: next.choices.map((c) => (c.shown ? bare({ ...c, shown: undefined }) : c)), date: today(), look_back: pickOf(next) ? next.look_back : undefined })
 }
 /** One component took the place of another: the new one is the answer now, and the old one was before it. A decision that had the old one as its answer goes on, and otherwise there is a new one. */
 export function replaced(list: Decision[], from: { id: string; name: string }, to: { id: string; name: string }, id: string): { list: Decision[]; id: string } {
@@ -140,8 +154,8 @@ export function replaced(list: Decision[], from: { id: string; name: string }, t
   return { id: was.id, list: list.map((d) => (d === was ? next : d)) }
 }
 
-/** For a copy that goes to another board: the decisions about what is copied, and those that choose between projects in it. */
-export const taken = (list: Decision[], to: Map<string, string>) => list.filter((d) => (d.on ? to.has(d.on) : d.choices.some((c) => c.project && to.has(c.project)))).map((d) => bare({ ...d, on: d.on && to.get(d.on), was: undefined, choices: d.choices.map((c) => bare({ ...c, project: c.project && to.get(c.project) })) }))
+/** For a copy that goes to another board: the decisions about what is copied, and those that choose between projects in it. A project that was not chosen stays in sight there when the one that was chosen does not come along. */
+export const taken = (list: Decision[], to: Map<string, string>) => list.filter((d) => (d.on ? to.has(d.on) : d.choices.some((c) => c.project && to.has(c.project)))).map((d) => { const won = pickOf(d)?.project, alone = !!d.picked && !(won && to.has(won)); return bare({ ...d, on: d.on && to.get(d.on), was: undefined, choices: d.choices.map((c) => { const project = c.project && to.get(c.project); return bare({ ...c, project, shown: project && alone ? true as const : c.shown }) }) }) })
 /** Decisions that come in with a copy. A board has each one once, so a copy in the same board brings none, and after a cut they go along to the new place. */
 export function bring(list: Decision[], came: Decision[], is: (id: string) => boolean): Decision[] {
   const by = new Map(came.map((d) => [d.id, d])), had = new Set(list.map((d) => d.id))

@@ -7,6 +7,8 @@ import type { Line } from './decisions'
 import { lines as rowsOf } from './fit'
 import { kindOf } from './kinds'
 import { PinIcon, Row } from './pins'
+import { MarkButton } from './compare'
+import { markName, marksOf, type Mark } from './options'
 import { size, useBoard, type BNode, type Data, type Pin } from './store'
 import './costs.css'
 
@@ -37,13 +39,13 @@ export function headOf(id: string, s: { nodes: BNode[]; uses: Uses }): string {
 const wide = (text: string) => text.length * 8.1 + 44
 const totalWide = (h: Head) => (h.ask ? wide(h.ask) + 6 : h.pills.reduce((w, p) => w + wide(p) + 6, h.gap ? h.gap.length * 6.8 + 8 : 0))
 const lineWide = (l: Line) => (l.kind === 'more' ? 70 : wide(l.text) + (l.why ? l.why.length * 7.5 + 9 : 0) + 6)
-const nameWide = (label: string) => label.length * 11.4 + 42
+const nameWide = (label: string, mark?: Mark) => label.length * 11.4 + 42 + (mark ? markName[mark].length * 7.8 + 38 : 0)
 const SIGN = 44, NAME = 37, ROW = 19, MOST = 6
 type Plan = { total?: 'beside' | 'under' | 'sign'; /** How wide it may be under the name */ width: number; /** How tall name and total are together */ tall: number; /** How many lines stand beside the name */ lines: number; /** How the others are counted: “+3 more”, “+3”, or not at all */ count?: 'more' | 'few'; /** The total under the name is one line */ flat: boolean }
 /** Where everything about a project goes. Its total is always whole: beside the name, or on a line of its own under it. Only when even that is too narrow, its sign is left, which opens the rest.
  * `more` is free room to the right of the project, and `sight` how much of the room is inside the window. `whole`: lines beside the name are read whole or counted. Otherwise they may be cut short, down to their sign. */
-function planOf(label: string, h: Head | undefined, lines: Line[], room: number, more: number, whole: boolean, sight = room): Plan {
-  const name = nameWide(label), all = lines.reduce((w, l) => w + lineWide(l), 0), beside = !!h && name + totalWide(h) + (lines.length ? Math.min(all, whole ? 70 : SIGN * lines.length) : 0) <= room
+function planOf(name: number, h: Head | undefined, lines: Line[], room: number, more: number, whole: boolean, sight = room): Plan {
+  const all = lines.reduce((w, l) => w + lineWide(l), 0), beside = !!h && name + totalWide(h) + (lines.length ? Math.min(all, whole ? 70 : SIGN * lines.length) : 0) <= room
   const rows = (w: number) => [...h!.pills.map((p) => rowsOf(p, w - 48, 15, 0.56)), h!.gap ? rowsOf(h!.gap, w - 48, 13, 0.55) : 0].reduce((t, n) => t + n, 0)
   // One below the other, there is little room above a project, so there everything goes on one line when it can.
   const flat = (w: number) => whole && h!.pills.reduce((t, p) => t + p.length * 8.1 + 12, (h!.gap?.length ?? 0) * 6.8) <= w - 48, tallOf = (w: number) => (flat(w) ? 1 : rows(w))
@@ -56,11 +58,11 @@ function planOf(label: string, h: Head | undefined, lines: Line[], room: number,
   return { total, width: width ?? 0, tall: NAME + (width ? tallOf(width) * ROW + 14 : 0), lines: n, count: left >= 70 || n ? 'more' : left >= 40 ? 'few' : undefined, flat: !!width && flat(width) }
 }
 const PICTURE = 1.6
-const inPicture = (label: string, h: Head | undefined, lines: Line[], width: number, stacked: boolean, across: boolean) => planOf(label, h, lines, width / PICTURE, across ? 30 / PICTURE : 0, stacked)
+const inPicture = (name: number, h: Head | undefined, lines: Line[], width: number, stacked: boolean, across: boolean) => planOf(name, h, lines, width / PICTURE, across ? 30 / PICTURE : 0, stacked)
 /** How far the name of a project, with its total, reaches above it in a picture. */
 export function headTall(n: BNode) {
   const s = useBoard.getState(), text = headOf(n.id, s), h: Head | undefined = text ? JSON.parse(text) : undefined
-  return inPicture(n.data.label, h?.ask ? undefined : h, n.data.lines ?? [], size(n).w, s.view === 'flow' && !s.across, s.view === 'flow' && s.across).tall * PICTURE
+  return inPicture(nameWide(n.data.label, marksOf(s.decisions).marks.get(n.id)), h?.ask ? undefined : h, n.data.lines ?? [], size(n).w, s.view === 'flow' && !s.across, s.view === 'flow' && s.across).tall * PICTURE
 }
 
 /** The name of a project, its total, and its decisions and notes. What fits differs on screen and in a picture, so both are here and one is shown. */
@@ -69,14 +71,15 @@ export function ProjectHead({ id, data, width, x, up, zoom }: { id: string; data
   // In steps, so moving the board does not draw this again all the time.
   const from = useViewportStore((s) => (stacked ? Math.ceil(Math.max(0, s.transform[0] + x * s.transform[2]) / 40) * 40 : 0))
   const h: Head | undefined = text ? JSON.parse(text) : undefined, still = h?.ask ? undefined : h, lines = data.lines ?? [], seen = stacked ? Math.min(width, (pane - 40) / zoom) : width
-  const on = planOf(data.label, h, lines, seen / up, across ? 150 / up : 0, stacked, stacked ? (pane - from) / zoom / up : undefined), shot = inPicture(data.label, still, lines, width, stacked, across)
+  const mark = useBoard((s) => marksOf(s.decisions).marks.get(id)), full = nameWide(data.label, mark), slim = nameWide(data.label) + (mark ? 34 : 0), fits = (room: number) => !mark || full <= room
+  const on = planOf(fits(seen / up) ? full : slim, h, lines, seen / up, across ? 150 / up : 0, stacked, stacked ? (pane - from) / zoom / up : undefined), shot = inPicture(fits(width / PICTURE) ? full : slim, still, lines, width, stacked, across)
   const say = h && (h.ask ?? `Total: ${h.pills.join('. ')}${h.gap ? `. ${h.gap}` : ''}`), rest = (n: number) => lines.slice(n).reduce((t, l) => t + (l.kind === 'more' ? Number(l.text.slice(1)) : 1), 0)
   const button = (under: boolean, body: ReactNode) => <button className={`nodrag ${under ? `total under n-cost onscreen ${on.flat ? 'flat' : ''}` : ''}`} style={under ? { maxWidth: on.width } : undefined} data-do="costs" aria-label={`${data.label}. ${say}. Show how it is made`} title={`${say}\nClick to see how it is made`} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation() }} onClick={(e) => { e.stopPropagation(); showCosts(id) }}>{body}</button>
   const row = (t: Head, p: Plan) => <span>{p.total === 'sign' ? <span className="pin"><PinIcon kind="cost" /></span> : t.ask ? <span className="pin"><PinIcon kind="cost" /><span>{t.ask}</span></span> : t.pills.map((x, i) => <span className="pin" key={x}><PinIcon kind="cost" /><span>{x}{i === t.pills.length - 1 && t.gap && <small>{' ' + t.gap}</small>}</span></span>)}</span>
   const under = (t: Head) => <><PinIcon kind="cost" /><span>{t.pills.map((x) => <b key={x}>{x} </b>)}{t.gap && <small>{t.gap}</small>}</span></>
   const more = ({ lines: n, count }: Plan, c: string) => n < lines.length && !!count && <Row on={`${c} ${count}`} l={{ id: 'more', kind: 'more', text: `+${rest(n)}`, why: lines.slice(n).map((l) => (l.kind === 'more' ? l.why : l.text)).join('\n') }} />
   return <>
-    <div className="nameline"><span>{data.label}</span>{(!!lines.length || !!h) && <ul className="pins beside" style={{ '--wide': `${seen}px`, '--wideshot': `${width}px` } as CSSProperties}>
+    <div className="nameline"><span>{data.label}</span>{mark && <MarkButton id={id} mark={mark} label={data.label} slim={`${fits(seen / up) ? '' : 'slim'} ${fits(width / PICTURE) ? '' : 'slimshot'}`} />}{(!!lines.length || !!h) && <ul className="pins beside" style={{ '--wide': `${seen}px`, '--wideshot': `${width}px` } as CSSProperties}>
       {h && on.total !== 'under' && <li className="total n-cost onscreen">{button(false, row(h, on))}</li>}
       {still && shot.total !== 'under' && <li className="total n-cost inshot">{row(still, shot)}</li>}
       {lines.slice(0, Math.max(on.lines, shot.lines)).map((l, i) => <Row key={l.id} l={l} on={i >= shot.lines ? 'onscreen' : i >= on.lines ? 'inshot' : ''} />)}
@@ -153,23 +156,30 @@ export function CostDialog({ go }: { go(n: BNode): void }) {
   return n?.type === 'project' ? <Made key={n.id} n={n} go={go} /> : null
 }
 function Made({ n, go }: { n: BNode; go(n: BNode): void }) {
-  const nodes = useBoard((s) => s.nodes), readOnly = useBoard((s) => !!s.readOnly), uses = useBoard((s) => s.uses), ref = useRef<HTMLDialogElement>(null), t = addUp(nodes, n.id, uses, aside), S = useBoard.getState()
+  const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { ref.current!.showModal() }, [])
-  const to = (id: string) => { const m = nodes.find((x) => x.id === id); ref.current!.close(); if (m) go(m) }
-  const asks = [...new Set([...t.missed.flatMap((m) => m.uses ?? []), ...t.sums.flatMap((s) => s.lines.flatMap((l) => (l.times === undefined ? [] : many(l.cost.per))))])]
-  const without = t.unpriced.filter((u) => !t.missed.some((m) => m.on === u.id)).map((u) => u.name)
-  const add = (m: Total['missed'][number]) => { const on = nodes.find((x) => x.id === m.on)!; S.setPins(on.id, on.data.pins!.map((p) => (p.id === m.note ? withCost(p, m.ready!) : p))) }
   return (
     <dialog ref={ref} className="costs" aria-labelledby="costs-title" onClose={() => useCosts.setState({ of: undefined })}>
       <h2 id="costs-title">What {n.data.label} costs</h2>
+      <CostParts n={n} go={(m) => { ref.current!.close(); go(m) }} />
+      <div className="row"><button className="solid" onClick={() => ref.current!.close()}>Close</button></div>
+    </dialog>
+  )
+}
+/** Every line of a total, and everything that is missing from it. */
+export function CostParts({ n, go }: { n: BNode; go(n: BNode): void }) {
+  const nodes = useBoard((s) => s.nodes), readOnly = useBoard((s) => !!s.readOnly), uses = useBoard((s) => s.uses), t = addUp(nodes, n.id, uses, aside), S = useBoard.getState()
+  const to = (id: string) => { const m = nodes.find((x) => x.id === id); if (m) go(m) }
+  const asks = [...new Set([...t.missed.flatMap((m) => m.uses ?? []), ...t.sums.flatMap((s) => s.lines.flatMap((l) => (l.times === undefined ? [] : many(l.cost.per))))])]
+  const without = t.unpriced.filter((u) => !t.missed.some((m) => m.on === u.id)).map((u) => u.name)
+  const add = (m: Total['missed'][number]) => { const on = nodes.find((x) => x.id === m.on)!; S.setPins(on.id, on.data.pins!.map((p) => (p.id === m.note ? withCost(p, m.ready!) : p))) }
+  return <>
       {!t.sums.length && <p>Not known yet.</p>}
       <CostTable total={t} go={to} />
       {asks.map((u) => <UsesField key={u} name={u} />)}
       {!!t.missed.length && <section><h3>Not in the total</h3><ul>{t.missed.map((m) => <li key={m.on + m.note}><PinIcon kind="cost" /><div><b>{m.text}</b><small>{m.name}. {m.why}</small></div>{m.ready && !readOnly ? <button onClick={() => add(m)}>Add it</button> : <button onClick={() => to(m.on)}>Show it</button>}</li>)}</ul></section>}
       <p className="tiny">{partsText(t)}.{without.length > 0 && ` No cost noted on: ${without.join(', ')}. ${without.length === 1 ? 'It is' : 'They are'} not in the total.`}{t.dropped.length > 0 && ` Left out because of Drop: ${t.dropped.map((x) => x.name).join(', ')}.`}</p>
-      <div className="row"><button className="solid" onClick={() => ref.current!.close()}>Close</button></div>
-    </dialog>
-  )
+  </>
 }
 
 /** For Claude, after a change: what the project comes to now. */

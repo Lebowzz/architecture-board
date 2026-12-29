@@ -154,6 +154,9 @@ await test('lists every tool, with annotations', async () => {
   assert.match(client.getInstructions(), /get_board/);
   // Claude suggests; the user chooses.
   assert.match(get('decide').description, /ONLY after the user said/);
+  // Options side by side: linked projects and suggest, never a mark in a name.
+  assert.deepEqual(Object.keys(get('focus').inputSchema.properties).sort(), ['board', 'decision', 'ids']); assert.equal(get('focus').inputSchema.required, undefined);
+  assert.match(client.getInstructions(), /Never put "\(recommended\)" in a project's name/);
   assert.match(get('look_back').description, /ONLY after the user said so/);
   assert.match(client.getInstructions(), /\(pick\) only after the user said/);
   assert.doesNotMatch(client.getInstructions() + JSON.stringify(tools), /no reasons/i);

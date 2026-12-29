@@ -474,6 +474,69 @@ const tests = {
     const kept = await one('d1'), [down] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { document.querySelector('.menu').open = true; [...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Export a copy').click() })])
     await page.locator('input[type=file]').setInputFiles({ name: 'Back again.board.json', mimeType: 'application/json', buffer: await readFile(await down.path()) }); await page.waitForFunction(() => document.querySelector('[data-do="files"]').textContent === 'Back again'); assert.deepEqual((await disk('Back again')).board.decisions.find((x) => x.id === 'd1'), kept)
   }, 'flow'),
+  'options side by side: compare, choose, and what was not chosen goes out of sight': () => world(async ({ page, url, disk }) => {
+    const shown = () => page.locator('.react-flow__node-project').count(), decision = async () => { await saved(page); return (await disk()).board.decisions?.find((d) => d.question === 'Which shop do we keep?') }, menu = async (name, text) => { await page.locator('.react-flow__node-project .boxhead', { hasText: name }).click({ button: 'right' }); await page.getByRole('menuitem', { name: text }).click() }
+    const cell = (row, option) => page.locator(`.compare tr[data-row="${row}"] td[data-option="${option}"]`), are = async (n, why) => { await page.waitForFunction((k) => document.querySelectorAll('.react-flow__node-project').length === k, n, { timeout: 4000 }).catch(() => {}); assert.equal(await shown(), n, why) }
+    await menu('Shop next', 'Compare as options'); assert.equal(await page.locator('.askcompare input:checked').count(), 2, 'with two projects it is clear which'); assert.ok(await page.locator('[data-do="start-compare"]').isDisabled(), 'the question is needed')
+    await page.fill('#compare-question', 'Which shop do we keep?'); await page.fill('#compare-name', 'Close the shop'); await page.keyboard.press('Enter'); await page.fill('#compare-name', 'Sell it'); await page.keyboard.press('Enter'); assert.equal(await page.locator('#compare-name').count(), 0, 'four at most')
+    await page.locator('[data-do="start-compare"]').click(); await page.locator('.compare').waitFor(); assert.equal(await page.locator('.compare thead th').count(), 4); assert.equal(await page.locator('.library, .details, .tools').count(), 0, 'the table has the room')
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H2')
+    // Written in place, with the keys only.
+    const say = async (label, text) => { await page.getByLabel(label, { exact: true }).focus(); await page.keyboard.type(text); await page.keyboard.press('Enter') }
+    await say('Why yes: Shop next', 'Fewer things to look after'); await say('Why not: Shop today', 'It stops at 100 orders a day')
+    await cell('risks', 'Shop next').locator('.addfield').focus(); await page.keyboard.type('One person knows it'); await page.keyboard.press('Enter'); await cell('risks', 'Shop next').locator('textarea').waitFor()
+    await cell('open', 'Shop next').locator('.addfield').focus(); await page.keyboard.type('Who builds it?'); await page.keyboard.press('Enter'); await cell('open', 'Shop next').getByRole('button', { name: 'Who builds it?' }).waitFor()
+    assert.match(await cell('month', 'Shop next').textContent(), /^Not known0 of/); assert.match(await cell('month', 'Sell it').textContent(), /Not drawn yet/); assert.ok(!/cheap/i.test(await page.locator('.compare').textContent()))
+    // Keys that work on the board do nothing behind the table.
+    const count = (await disk()).board.nodes.length; await page.locator('.compare h2').first().focus(); await page.keyboard.press('Control+a'); await page.keyboard.press('Delete'); assert.equal((await disk()).board.nodes.length, count); assert.equal(await page.locator('.compare').count(), 1)
+    await page.locator('th[data-option="Shop next"] [data-do="choose-option"]').click(); let d = await decision(); assert.equal(d.choices.find((c) => c.id === d.picked).project, 'next'); assert.ok(!d.choices.some((c) => c.shown)); assert.match(await page.locator('th.won .optionmark').textContent(), /^Chosen, /); assert.equal(await page.locator('.compare thead .m-not').count(), 3)
+    await page.keyboard.press('Escape'); await page.locator('.compare').waitFor({ state: 'detached' }); await are(1, 'the other one is out of sight'); assert.equal(await page.locator('.off .sign').count(), 1); assert.equal(await page.evaluate(() => localStorage.getItem('hidden Example')), null, 'not a choice of this browser')
+    assert.equal(await page.locator('.nameline .mark').textContent(), 'Chosen'); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS })
+    // In every window, also after opening it again, and in the other views.
+    const other = await page.context().newPage(); await other.goto(url); await other.locator('.part').first().waitFor(); assert.equal(await other.locator('.react-flow__node-project').count(), 1)
+    await page.locator('[data-view="services"]').click(); assert.equal(await page.locator('.services h2').count(), 1); await page.locator('[data-view="flow"]').click()
+    // One click shows it again, in every window, and undo takes that back.
+    await page.locator('[data-show="shop"]').click(); await are(2); await other.waitForFunction(() => document.querySelectorAll('.react-flow__node-project').length === 2); assert.equal((await decision()).choices.find((c) => c.project === 'shop').shown, true)
+    await page.locator('[data-do="undo"]').click(); await are(1); await page.locator('[data-do="redo"]').click(); await are(2); assert.equal(await page.locator('.mark.m-not').count(), 1)
+    await menu('Shop today', 'Hide it again'); await are(1); await other.waitForFunction(() => document.querySelectorAll('.react-flow__node-project').length === 1); await other.close()
+    // A window with only that project still shows it.
+    const apart = await page.context().newPage(); await apart.goto(`${url}/?project=shop`); await apart.locator('.part').first().waitFor(); assert.equal(await apart.locator('.react-flow__node-project').count(), 1); assert.equal(await apart.locator('.mark').textContent(), 'Not chosen'); await apart.close(); await page.evaluate(() => { const u = new URL(location.href); u.searchParams.delete('project'); history.replaceState(null, '', u) })
+    // Hiding by hand is still for this window, and goes together with it.
+    await page.locator('[data-show="shop"]').click(); await are(2); await menu('Shop next', 'Hide this project'); await are(1, 'something always stays in sight'); await page.locator('[data-show="next"]').click(); await are(2); await menu('Shop today', 'Hide it again'); await are(1)
+    // A new name goes along, and so does taking the choice back.
+    await page.locator('.nameline .mark').click(); await page.locator('.compare').waitFor(); await page.locator('[data-do="change-choice"]').click(); await page.keyboard.press('Escape'); await are(2, 'taking it back shows both'); assert.equal((await decision()).picked, undefined)
+    await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop today' }).click(); await page.fill('#d-name', 'Old shop'); d = await decision(); assert.equal(d.choices.find((c) => c.project === 'shop').text, 'Old shop')
+    // Draw something that was only a name.
+    await page.locator('.details [data-do="open-compare"]').click(); await page.getByLabel('Draw Sell it').click(); await page.locator('.compare').waitFor({ state: 'detached' }); await are(3); d = await decision(); const made = d.choices.find((c) => c.text === 'Sell it').project; assert.ok(made)
+    await page.waitForTimeout(500); await page.keyboard.press('Control+z'); await are(2, 'drawing it is one step'); assert.equal((await decision()).choices.find((c) => c.text === 'Sell it').project, undefined)
+    // In the panel as well: choose, then Decide again.
+    await page.locator('[data-do="notes"]').click(); await page.locator('.declist [data-decision]', { hasText: 'Which shop do we keep?' }).click(); await page.locator('[data-do="compare-details"]').click(); await page.locator('.deciding [data-choice="Shop next"] [data-do="choose"]').click(); await are(1); await page.locator('[data-do="decide-again"]').click(); await are(2); await page.locator('.deciding [data-choice="Shop next"] [data-do="choose"]').click(); await are(1)
+    // Removing the one that was chosen never leaves an empty board, and its name stays in the decision.
+    await page.locator('[data-do="close-decision"]').click(); await menu('Shop next', 'Remove the project'); await are(1); assert.equal(await page.locator('.react-flow__node-project .nameline').textContent().then((t) => t.startsWith('Old shop')), true); assert.equal((await decision()).choices.find((c) => c.project === 'next').text, 'Shop next')
+  }, 'flow'),
+  'options from Claude: link, open the table, and pictures of what is hidden': () => world(async ({ page, env, disk }) => {
+    const c = await claude(env, 'shop', ['Example']), call = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }), t = r.content.find((x) => x.type === 'text')?.text; if (r.isError) throw new Error(t); return name === 'screenshot' ? r : JSON.parse(t) }, shown = () => page.locator('.react-flow__node-project').count(), state = async (id) => (await call('get_board')).projects.find((p) => p.id === id).choice
+    try {
+      const d = await call('decide', { question: 'Which shop do we keep?', choices: [{ project: 'shop', no: 'It stops at 100 orders a day' }, { project: 'next', yes: 'Fewer things to look after' }], suggest: 'Shop next' })
+      assert.deepEqual(d.choices.map((x) => [x.text, x.project]), [['Shop today', 'shop'], ['Shop next', 'next']]); assert.equal(await page.locator('.mark.m-suggested').count(), 1); assert.equal((await state('next')).is, 'suggested'); assert.equal(await shown(), 2, 'a suggestion hides nothing')
+      await assert.rejects(call('decide', { id: d.id, choices: [{ text: 'Another', project: 'shop' }, { text: 'Third', project: 'shop' }] }).then(() => { throw new Error('two choices with one project') }), /already|two choices/)
+      await assert.rejects(call('decide', { question: 'X?', choices: [{ project: 's2' }] }), /id of a project/)
+      await call('focus', { decision: d.id }); await page.locator('.compare').waitFor(); const table = await call('screenshot'); assert.ok(table.content.some((x) => x.type === 'image'))
+      // Choosing while the table is open keeps it open. Work on something else closes it.
+      await call('decide', { id: d.id, pick: 'Shop next' }); assert.equal(await page.locator('.compare th.won').count(), 1); assert.deepEqual(await state('shop'), { is: 'not chosen', decision: d.id, hidden: true })
+      await call('focus', { ids: ['next'] }); assert.equal(await page.locator('.compare').count(), 0); assert.equal(await shown(), 1)
+      // A picture of what is hidden, without showing it for good.
+      assert.ok((await call('screenshot', { project: 'shop' })).content.some((x) => x.type === 'image')); await page.waitForTimeout(200); assert.equal(await shown(), 1)
+      await call('decide', { id: d.id, choices: [{ project: 'shop', no: 'Too slow on Saturdays' }] }); assert.equal(await shown(), 1, 'writing about it does not show it'); assert.equal((await disk()).board.decisions.find((x) => x.id === d.id).choices.length, 2)
+      // Working on it does, for now and only in this window.
+      await call('update', { id: 's2', name: 'Seen' }); assert.equal(await shown(), 2); assert.ok(!(await disk()).board.decisions.find((x) => x.id === d.id).choices.some((x) => x.shown)); await page.reload(); await page.locator('.part').first().waitFor(); assert.equal(await shown(), 1)
+      await call('decide', { id: d.id, pick: '' }); assert.equal(await shown(), 2); assert.equal((await state('shop')), undefined)
+      // In two decisions at once: chosen in one of them, so it stays.
+      const e = await call('decide', { question: 'Which one gets the new name?', choices: [{ project: 'shop' }, { project: 'next' }], pick: 'Shop today' }); assert.equal(await shown(), 2, 'the other question is still open'); await call('decide', { id: d.id, pick: 'Shop next' }); assert.equal(await shown(), 2); assert.equal((await state('next')).is, 'chosen'); await call('decide', { id: e.id, remove: true }); assert.equal(await shown(), 1)
+      // On a board of its own, an option that was not chosen is in sight.
+      await page.locator('[data-show="shop"]').click(); await page.locator('.react-flow__node-project .boxhead', { hasText: 'Shop today' }).click(); const [own] = await Promise.all([page.context().waitForEvent('page'), page.locator('[data-do="own-board"]').click()]); await own.locator('.part').first().waitFor(); assert.equal(await own.locator('.react-flow__node-project').count(), 1); const f = await disk('Shop today'); assert.equal(f.board.decisions.length, 1); assert.ok(f.board.nodes.some((n) => n.id === f.board.decisions[0].choices[0].project)); assert.equal(f.board.decisions[0].choices[1].project, undefined)
+    } finally { await c.close() }
+  }, 'flow'),
   'header, details, keys and a narrow window': () => world(async ({ page, url, disk }) => {
     const at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), box = (l) => l.boundingBox(), before = same((await disk()).board), inside = async (l) => { const b = await box(l), s = await box(page.locator('.react-flow')); return b.x >= s.x && b.y >= s.y && b.x + b.width <= s.x + s.width && b.y + b.height <= s.y + s.height }
     // The buttons say what is chosen, and close by themselves, with Esc, and with a click elsewhere.

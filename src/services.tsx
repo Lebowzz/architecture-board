@@ -54,7 +54,7 @@ export function services(nodes: BNode[], edges: BEdge[]): Place[] {
 }
 
 export function Services() {
-  const board = within({ nodes: useBoard((s) => s.nodes), edges: useBoard((s) => s.edges), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }), [only, setOnly] = useState<number>(), decisions = useBoard((s) => s.decisions), all = services(withLines(board.nodes, decisions), board.edges)
+  const decisions = useBoard((s) => s.decisions), board = within({ nodes: useBoard((s) => s.nodes), edges: useBoard((s) => s.edges), decisions, only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden), peek: useBoard((s) => s.peek) }), [only, setOnly] = useState<number>(), all = services(withLines(board.nodes, decisions), board.edges)
   const count = (i?: number) => all.reduce((n, p) => n + p.services.filter((s) => i === undefined || s.sort === i).length, 0)
   const some = all.map((p) => ({ ...p, services: p.services.filter((s) => only === undefined || s.sort === only) })).filter((p) => p.services.length)
   // Without steps and notes nothing says what a service does or gives back, and an empty column only takes room.

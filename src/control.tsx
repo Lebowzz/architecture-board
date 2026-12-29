@@ -6,6 +6,8 @@ import { H, Shape, W, areas, categories, kindOf, kinds } from './kinds'
 import { inOrder, abs, boxAt, freeSpot, isBox, levels, projectOf, size, statuses, useBoard, withInside, type BEdge, type BNode, type Data, type Pin, PIN, PINS, pinKinds, uid, views } from './store'
 import { ANSWER, CHOICES, QUESTION, REASON, asks, bare, fromNotes, isDecided, isDue, isEmpty, isOpen, whyOf, type Choice, type Decision } from './decisions'
 import { aboutOf } from './deciding'
+import { closeCompare, openCompare, useCompare } from './compare'
+import { hiddenOf, markName, markedBy, marksOf, setAside } from './options'
 import { keepPlace, lookedBack } from './lookback'
 import { build, type Plan } from './build'
 import { costOf, many } from './costs'
@@ -118,6 +120,8 @@ const decisionOut = (d: Decision) => {
   const { choices, picked, suggested, on, was, status, ...rest } = d, n = nodesNow().find((m) => m.id === on)
   return { ...rest, on: n && on, about: n ? n.data.label : aboutOf(d, nodesNow()), ...(status ? { why_status: true } : {}), open: isOpen(d), ...(isDue(d) ? { look_back_now: true } : {}), choices: choices.map((c) => ({ ...c, ...(c.id === picked ? { chosen: true } : {}), ...(c.id === suggested ? { suggested: true } : {}) })) }
 }
+/** For Claude: whether a project was chosen in a decision, and whether it is out of sight because of that. */
+const choiceOut = (id: string) => { const { decisions, nodes } = useBoard.getState(), mark = marksOf(decisions).marks.get(id); return mark && { is: markName[mark].toLowerCase(), decision: markedBy(decisions, id)?.id, ...(setAside({ nodes, decisions }).includes(id) ? { hidden: true } : {}) } }
 const newPins = (v: unknown): Pin[] | undefined => { if (v === undefined) return undefined; if (!Array.isArray(v) || v.length > PINS) throw new Refuse(`short_notes must be a list of up to ${PINS}.`); return v.length ? v.map((p) => { const kind = pinKind(p?.kind), text = pinText(p?.text); asNote(kind, text); return costed(p, { id: uid(), kind, text }) }) : undefined }
 
 async function add(a: any, isArea: boolean) {
@@ -149,7 +153,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     const some = nodes.filter((n) => !only || projectOf(nodes, n.id)?.id === only.id), ids = new Set(some.map((n) => n.id))
     return {
       file: useDisk.getState().name,
-      projects: inOrder(some).map((n) => ({ id: n.id, name: n.data.label, color: n.data.color, short_notes: pinsOut(n.data), total: totalOut(n.id) })),
+      projects: inOrder(some).map((n) => ({ id: n.id, name: n.data.label, color: n.data.color, short_notes: pinsOut(n.data), total: totalOut(n.id), choice: choiceOut(n.id) })),
       areas: some.filter((n) => n.type === 'area').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, in: n.parentId, short_notes: pinsOut(n.data) })),
       components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, short_notes: pinsOut(n.data), status: n.data.status, status_why: whyOf(useBoard.getState().decisions, n), pattern: n.data.pattern, importance: levelOf(n.data) === 'minor' ? 'supporting' : levelOf(n.data), steps: n.data.stages?.reduce((t, s) => t + s.steps.length, 0), in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
       connections: edges.filter((e) => ids.has(e.source) || ids.has(e.target)).map((e) => ({ id: e.id, from: e.source, to: e.target, label: e.data?.label, dashed: !!e.data?.dashed })),
@@ -218,15 +222,18 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     let choices: Choice[] = was?.choices ?? []
     if (a.choices !== undefined && !Array.isArray(a.choices)) throw new Refuse('choices must be a list.')
     for (const c of a.choices ?? []) {
-      const old = c?.id !== undefined ? choices.find((x) => x.id === c.id) : typeof c?.text === 'string' ? choices.find((x) => same(x.text, c.text)) : undefined
+      const old = c?.id !== undefined ? choices.find((x) => x.id === c.id) : typeof c?.text === 'string' ? choices.find((x) => same(x.text, c.text)) : c?.project ? choices.find((x) => x.project === c.project) : undefined
       if (c?.id !== undefined && !old) throw new Refuse(`There is no choice with the id ${String(c.id)} in this decision.`, 'not_found')
       if (c?.remove) { if (!old) throw new Refuse('The choice to remove is not in this decision.'); choices = choices.filter((x) => x !== old); continue }
-      const t = c?.text === undefined || (old && same(c.text, old.text)) ? old?.text : short(c.text, 'The text of a choice', ANSWER)
+      if (c?.project) { if (node(c.project).type !== 'project') throw new Refuse('project of a choice must be the id of a project.') }
+      const drawn = nodesNow().find((n) => n.id === (c?.project ?? old?.project))?.data.label.trim()
+      const t = drawn || (c?.text === undefined || (old && same(c.text, old.text)) ? old?.text : short(c.text, 'The text of a choice', ANSWER))
       if (!t) throw new Refuse('Each choice needs a text.')
       const why = (side: 'yes' | 'no') => (c[side] === undefined ? old?.[side] : short(c[side], side === 'yes' ? 'yes (why)' : 'no (why not)', REASON))
       let project = old?.project
-      if (c.project !== undefined) { if (c.project && node(c.project).type !== 'project') throw new Refuse('project of a choice must be the id of a project.'); project = c.project || undefined }
-      const next: Choice = bare({ id: old?.id ?? uid(), text: t, yes: why('yes'), no: why('no'), project })
+      if (c.project !== undefined) project = c.project || undefined
+      if (project && choices.some((x) => x !== old && x.project === project)) throw new Refuse(`${t} is already one of the choices.`)
+      const next: Choice = bare({ ...old, id: old?.id ?? uid(), text: t, yes: why('yes'), no: why('no'), project })
       choices = old ? choices.map((x) => (x === old ? next : x)) : [...choices, next]
     }
     if (choices.length > Math.max(CHOICES, was?.choices.length ?? 0)) throw new Refuse(`A decision has at most ${CHOICES} choices. Leave out the ones nobody seriously considered.`)
@@ -237,9 +244,11 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     if (isEmpty(next)) throw new Refuse('Give a question, or a choice.')
     const twin = was ? undefined : list.find((d) => d.on === on && !d.status && same(asks(d), asks(next)))
     if (twin) throw new Refuse(`That is already on the board, as the decision with the id ${twin.id}. Change that one instead.`)
-    await look()
+    if (!was || useCompare.getState().id !== was.id) await look()
     if (was && S().decisions.find((d) => d.id === was.id) !== was) throw new Refuse('The user just changed this decision. Read it again with get_board first.', 'failed')
+    const away = hiddenOf(S()).join()
     S().setDecision(next)
+    if (hiddenOf(S()).join() !== away) { await wait(100); await fit() }
     if (!n) S().say(`${next.picked ? 'Decided' : 'Still open'}: ${next.picked ? choices.find((c) => c.id === next.picked)!.text : asks(next)}`, true)
     return decisionOut(S().decisions.find((d) => d.id === next.id)!)
   },
@@ -358,8 +367,16 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     return { id: n.id, ...(made ? { decision: decisionOut(useBoard.getState().decisions.find((d) => d.id === made)!) } : {}), connections: useBoard.getState().edges.filter((e) => e.source === n.id || e.target === n.id).length }
   },
   focus: async (a) => {
+    if (a.decision !== undefined) {
+      if (a.ids?.length) throw new Refuse('Use ids or decision, not both.')
+      const d = useBoard.getState().decisions.find((x) => x.id === a.decision)
+      if (!d) throw new Refuse('There is no decision with that id. get_board shows them as decisions.', 'not_found')
+      if (d.status) throw new Refuse('This says why a component has its status, and has no choices to compare. Give the id of the component instead.')
+      openCompare(d.id); await wait(120); await toElement(document.querySelector('.compare h2'), false)
+      return { showing: asks(d) }
+    }
     const ids = idList(a.ids ?? [], 0).map((i) => node(i).id)
-    await show((ids.length ? ids : nodesNow().filter((n) => !n.parentId).map((n) => n.id)).map(rect), true)
+    await show((ids.length ? ids : within(useBoard.getState()).nodes.filter((n) => !n.parentId).map((n) => n.id)).map(rect), true)
     if (ids.length) { useBoard.getState().select(ids.filter((i) => node(i).type === 'part')); await toNode(ids[0]) }
     return {}
   },
@@ -402,7 +419,10 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     if (ids && a.project !== undefined) throw new Refuse('Use project or ids, not both.')
     // In flow an area has no box of its own, so what is in it is pictured.
     const inside = ids && inFlow() ? ids.flatMap((i) => (node(i).type === 'area' ? [...withInside(nodesNow(), [i])] : [i])) : ids
-    const p = await picture(a.project, 1800, inside)
+    // What was not chosen is only shown for the picture.
+    const S = useBoard.getState(), aside = S.only ? [] : setAside(S).filter((id) => a.project === id || inside?.some((i) => projectOf(nodesNow(), i)?.id === id))
+    if (aside.length) { S.setPeek([...S.peek, ...aside]); await wait(300) }
+    const p = await picture(a.project, 1800, inside).finally(() => { if (aside.length) S.setPeek(S.peek) })
     return { png: p.url.slice(p.url.indexOf(',') + 1), width: p.width, height: p.height }
   },
   list_files: async () => { await useDisk.getState().refresh(); const { files, folder, name } = useDisk.getState(); return { current: name, folder, files } },
@@ -433,15 +453,18 @@ const words: Record<string, string> = {
 export async function fit() { await wait(60); await show(shown().nodes.filter((n) => !n.parentId).map((n) => rect(n.id)), true) }
 
 let rest: ReturnType<typeof setTimeout>
-/** In a window with one project: is this about something else on the board? */
-function beyond(cmd: string, args: unknown) {
+/** Is this about something that is not shown in this window? Projects that were only not chosen are named, to show just those for now. */
+function beyond(cmd: string, args: any): boolean | string[] {
   const s = useBoard.getState()
   if (within(s) === s) return false
   if (s.only && ['add_project', 'add_library', 'new_project_from', 'move_project'].includes(cmd)) return true
   if (!onBoard.has(cmd)) return false
   const seen = within(s), here = new Set([...seen.nodes, ...seen.edges].map((x) => x.id)), all = new Set([...s.nodes, ...s.edges].map((x) => x.id))
-  const some = (v: unknown): boolean => (typeof v === 'string' ? all.has(v) && !here.has(v) : v && typeof v === 'object' ? Object.values(v).some(some) : false)
-  return some([args, (cmd === 'decide' || cmd === 'look_back') && s.decisions.find((d) => d.id === (args as { id?: string })?.id)?.on])
+  const find = (v: unknown): string[] => (typeof v === 'string' ? (all.has(v) && !here.has(v) ? [v] : []) : v && typeof v === 'object' ? Object.values(v).flatMap(find) : [])
+  // The projects a decision chooses between can stay out of sight while it is written down.
+  const out = find([cmd === 'decide' ? { on: args?.on } : args, (cmd === 'decide' || cmd === 'look_back') && s.decisions.find((d) => d.id === args?.id)?.on]), aside = s.only ? [] : setAside(s)
+  const homes = [...new Set(out.map((id) => projectOf(s.nodes, link(id)?.source ?? id)?.id ?? id))]
+  return !homes.length ? false : homes.every((id) => aside.includes(id)) ? homes : true
 }
 async function run(m: { id: string; cmd: string; args: any; board?: string; by: string }) {
   clearTimeout(rest)
@@ -457,7 +480,11 @@ async function run(m: { id: string; cmd: string; args: any; board?: string; by: 
     // These point at things on the board, which the Services list covers.
     if (useBoard.getState().view === 'services' && onBoard.has(m.cmd)) { useBoard.getState().setView('flow'); await wait(250) }
     if (useBoard.getState().plain && onBoard.has(m.cmd)) { useBoard.getState().setPlain(false); await wait(250) }
-    if (beyond(m.cmd, m.args)) { useBoard.getState().setOnly(); useBoard.getState().setHidden([]); await wait(250); useBoard.getState().say('This is the whole board now, because Claude works on something that was not shown.') }
+    const off = beyond(m.cmd, m.args), S = useBoard.getState(), was = useCompare.getState().id
+    if (off === true) { S.setOnly(); S.setHidden([]); const more = beyond(m.cmd, m.args); if (Array.isArray(more)) S.setPeek([...S.peek, ...more]); await wait(250); S.say('This is the whole board now, because Claude works on something that was not shown.') }
+    else if (off) { S.setPeek([...S.peek, ...off]); await wait(250); S.say(`Claude works on ${off.map((id) => node(id).data.label).join(' and ')}, so ${off.length > 1 ? 'they are' : 'it is'} shown for now. ${off.length > 1 ? 'They were' : 'It was'} not chosen.`) }
+    // The table covers the board, so it makes room for work on anything else.
+    if (was && (m.cmd === 'set_view' || (onBoard.has(m.cmd) && !(m.cmd === 'decide' && m.args?.id === was) && !(m.cmd === 'focus' && m.args?.decision !== undefined)))) { closeCompare(); await wait(150) }
     const result = await job(m.args ?? {})
     return { id: m.id, ok: true, result }
   } catch (e) {
@@ -479,7 +506,7 @@ export function listen() {
   const ws = new WebSocket(`ws://${location.host}/ws?role=app&window=${windowId}`)
   let line = Promise.resolve()
   // A window with one project also says what is in it, so a command goes to a window that shows what it is about.
-  const has = () => { const s = useBoard.getState(), b = within(s); if (b === s) return undefined; return [...b.nodes.map((n) => n.id), ...b.edges.map((e) => e.id)] }
+  const has = () => { const s = { ...useBoard.getState(), decisions: [] }, b = within(s); if (b === s) return undefined; return [...b.nodes.map((n) => n.id), ...b.edges.map((e) => e.id)] }
   let said = ''
   const board = () => { const text = JSON.stringify({ event: 'board', name: useDisk.getState().name, has: has() }); if (ws.readyState === 1 && text !== said) { said = text; ws.send(text) } }
   const offs = [useDisk.subscribe((s, p) => { if (s.name !== p.name) board() }), useBoard.subscribe((s, p) => { if (s.only !== p.only || s.hidden !== p.hidden || ((s.only || s.hidden.length) && (s.nodes !== p.nodes || s.edges !== p.edges))) board() })]

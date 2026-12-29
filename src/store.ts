@@ -9,11 +9,12 @@ import { carry, remap, type Carry } from './carry'
 import { clipOf, paste, readClip } from './clip'
 import { libraries, libraryBoard } from './libraries'
 import { joined, joins, keepOrder, takeOver } from './gap'
+import { hiddenOf } from './options'
 import { putBack, type PutBack } from './putback'
 import { askedProject } from './panes'
 import { tidy } from './tidy'
 import { readFields, type Costed } from './costs'
-import { follow, fromNotes, isEmpty, readDecisions, readUses, settled, withWhy, type Decision, type Line, type Uses } from './decisions'
+import { follow, fromNotes, isEmpty, named, readDecisions, readUses, settled, withWhy, type Decision, type Line, type Uses } from './decisions'
 
 export type Status = 'keep' | 'rework' | 'drop' | 'new' | 'undecided'
 export const statuses: { id: Status; name: string }[] = [
@@ -255,6 +256,9 @@ type State = Full & {
   /** Projects left out in this window, to keep the view clean. Remembered on this computer for each board, and not part of it. */
   hidden: string[]
   setHidden(ids: string[]): void
+  /** Projects that were not chosen, and are looked at in this window for now */
+  peek: string[]
+  setPeek(ids: string[]): void
   /** Something being dragged here from another window */
   guest?: { x: number; y: number; what: string; where: string }
   setGuest(g?: State['guest']): void
@@ -350,11 +354,12 @@ export const useBoard = create<State>((set, get) => {
   /** The box under a point. In a window with one project that is always something in it, never one that cannot be seen. */
   const spotBox = (nodes: BNode[], p: XYPosition, not?: Set<string>) => {
     const id = get().only, own = id && nodes.find((n) => n.id === id)
-    if (!own) return boxAt(nodes, p, new Set([...withInside(nodes, get().hidden), ...(not ?? [])]))
+    if (!own) return boxAt(nodes, p, new Set([...withInside(nodes, hiddenOf(get())), ...(not ?? [])]))
     const inside = withInside(nodes, [own.id]), seen = new Set(nodes.filter((n) => !inside.has(n.id)).map((n) => n.id))
     return boxAt(nodes, p, new Set([...seen, ...(not ?? [])])) ?? own
   }
   return {
+    peek: [], setPeek: (peek) => set({ peek }),
     hidden: [], setHidden: (hidden) => set({ hidden, open: undefined, step: undefined, spot: undefined }),
     only: askedProject(), setOnly: (id) => { if (get().only !== id) set({ only: id, open: undefined, step: undefined, spot: undefined }) }, setGuest: (guest) => set({ guest }),
     unmove: () => set((s) => (s.past.length ? { ...s.past.at(-1)!, past: s.past.slice(0, -1), dropOn: undefined } : s)),
@@ -520,10 +525,10 @@ export const useBoard = create<State>((set, get) => {
       get().say(`Started ${label} from ${old.data.label}`, true)
       return made
     },
-    patch: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => { const nodes = s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)); return 'status' in data ? { nodes, decisions: follow(s.decisions, s.nodes, nodes) } : { nodes } }) },
+    patch: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => { const nodes = s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)); return 'status' in data || 'label' in data ? { nodes, decisions: follow(s.decisions, s.nodes, nodes) } : { nodes } }) },
     setDecision: (d, typing) => {
       if (typing) rememberTyping(`decision ${d.id} ${typing}`); else remember()
-      set((s) => { const was = s.decisions.find((x) => x.id === d.id), next = settled(was, d); return { decisions: was ? s.decisions.map((x) => (x === was ? next : x)) : [...s.decisions, next] } })
+      set((s) => { const was = s.decisions.find((x) => x.id === d.id), next = settled(was, named([d], s.nodes)[0]); return { decisions: was ? s.decisions.map((x) => (x === was ? next : x)) : [...s.decisions, next] } })
     },
     removeDecision: (id) => { const d = get().decisions.find((x) => x.id === id); if (!d) return; remember(); set((s) => ({ decisions: s.decisions.filter((x) => x !== d) })); if (!isEmpty(d)) get().say('Removed the decision', true) },
     setWhy: (id, why) => { const n = get().nodes.find((m) => m.id === id); if (!n) return; rememberTyping(`why ${id} ${n.data.status}`); set((s) => ({ decisions: withWhy(s.decisions, n, why, uid()) })) },
@@ -604,7 +609,7 @@ export const useBoard = create<State>((set, get) => {
       for (const p of new Set(tops.map((n) => n.parentId))) next = grow(next, p)
       set({ nodes: next })
     },
-    show: (b) => { lastPatch = ''; set({ ...b, past: [], future: [], toast: undefined, spot: undefined, open: undefined, step: undefined, held: undefined }) },
+    show: (b) => { lastPatch = ''; set({ ...b, peek: get().peek.length ? [] : get().peek, past: [], future: [], toast: undefined, spot: undefined, open: undefined, step: undefined, held: undefined }) },
     replace: (b, text) => { remember(); set({ ...b }); get().say(text, true) },
   }
 })

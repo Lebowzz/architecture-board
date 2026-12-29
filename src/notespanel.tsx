@@ -4,9 +4,11 @@ import { stage } from './control'
 import { corrected, readCost, retyped, shownText, withCost } from './costs'
 import { CostChips, TotalLine, understood } from './costview'
 import { ANSWER, QUESTION, REASON, asks, bare, isDecided, isDue, isOpen, notPicked, pickOf, suggestionOf, type Decision } from './decisions'
+import { openCompare } from './compare'
 import { aboutOf, openDecision } from './deciding'
 import { shown, within } from './flow'
 import { OutcomeLine, useToday } from './lookback'
+import { setAside } from './options'
 import { PinIcon } from './pins'
 import { PIN, PINS, abs, isBox, pinKinds, projectOf, size, uid, useBoard, type BNode, type Pin, type PinKind } from './store'
 
@@ -42,11 +44,20 @@ export function NotesEditor({ n }: { n?: BNode }) {
   )
 }
 
+/** Brings projects into sight in this window. One that was not chosen is only shown for now. */
+export function reveal(ids: string[]) {
+  const S = useBoard.getState(), out = (id: string) => !within(useBoard.getState()).nodes.some((m) => m.id === id), homes = [...new Set(ids.filter(out).map((id) => projectOf(S.nodes, id)?.id ?? id))]
+  if (!homes.length) return
+  if (S.only) S.setOnly()
+  if (homes.some((id) => S.hidden.includes(id))) S.setHidden([])
+  const aside = setAside(useBoard.getState()).filter((id) => homes.includes(id))
+  if (aside.length) S.setPeek([...S.peek, ...aside])
+}
 /** Goes to something, wherever it can be seen. */
 export function goTo(n: BNode) {
   const S = useBoard.getState(), seen = () => shown().nodes.find((m) => m.id === n.id)
   if (S.view === 'services') S.setView('flow')
-  if (!within(useBoard.getState()).nodes.some((m) => m.id === n.id)) { S.setOnly(); S.setHidden([]) }
+  reveal([n.id])
   if (!seen() && useBoard.getState().plain) S.setPlain(false)
   if (!seen()) S.setView('boxes')
   S.select([n.id])
@@ -55,7 +66,7 @@ export function goTo(n: BNode) {
 
 /** One decision in the list. What it is about takes you there, and the rest opens it. */
 function Card({ d, nodes, due }: { d: Decision; nodes: BNode[]; due?: boolean }) {
-  const n = nodes.find((m) => m.id === d.on), about = aboutOf(d, nodes), c = pickOf(d), hint = suggestionOf(d), not = notPicked(d), open = () => (d.status && n ? goTo(n) : openDecision(d.id))
+  const n = nodes.find((m) => m.id === d.on), about = aboutOf(d, nodes), c = pickOf(d), hint = suggestionOf(d), not = notPicked(d), open = () => (d.status && n ? goTo(n) : d.choices.some((x) => x.project) ? openCompare(d.id) : openDecision(d.id))
   return <li className={c ? 'n-decision' : 'n-question'}>
     {about && (n ? <button className="about" title="Show it on the board" onClick={() => goTo(n)}>{about}</button> : <p className="about">{about}</p>)}
     {c && d.question && <p className="about">{d.question}</p>}

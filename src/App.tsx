@@ -10,6 +10,8 @@ import { download, picture } from './picture'
 import { example } from './example'
 import { Notes, NotesEditor, goTo as goToNote } from './notespanel'
 import { CostDialog } from './costview'
+import { AskCompare, CompareTable, Sign, askCompare, closeCompare, openCompare, showOptions, useCompare } from './compare'
+import { hiddenOf, markName, markedBy, marksOf, setAside, shownAnyway } from './options'
 import { PlaceOffer } from './lookback'
 import { DecisionPanel, Field, openDecision, turnInto, turnsInto, useDeciding } from './deciding'
 import { REASON, whyOf } from './decisions'
@@ -156,10 +158,12 @@ function Details({ hide, more }: { hide(ids: string[]): void; more: More }) {
       {n?.type === 'project' && <>
         {(flowing && seenRow.length > 1 || !only && seenRow.length > 1) && <><h3>On the board</h3><div className="acts">
           {flowing && <>{act('earlier', across ? 'left' : 'first', across ? 'Move left' : 'Move up', () => S.reorder(n.id, seenRow[place - 1]), { off: place === 0 })}{act('later', across ? 'right' : 'last', across ? 'Move right' : 'Move down', () => S.reorder(n.id, seenRow[place + 2]), { off: place === seenRow.length - 1 })}</>}
-          {!only && act('hide', 'hide', 'Hide it in this window', () => hide([...hidden, n.id]), { title: 'It stays on the board. Its name at the top brings it back' })}</div></>}
+          {!only && (shownAnyway(nodes, decisions, n.id) ? act('hide', 'hide', 'Hide it again', () => { showOptions([n.id], false); void fit() }, { title: 'It was not chosen. Its name at the top brings it back' }) : act('hide', 'hide', 'Hide it in this window', () => hide([...hidden, n.id]), { title: 'It stays on the board. Its name at the top brings it back' }))}</div></>}
+        {row.length > 1 && <><h3>Choosing between projects</h3><div className="acts">{markedBy(decisions, n.id) && act('open-compare', 'columns', 'Show the options side by side', () => openCompare(markedBy(decisions, n.id)!.id))}{act('compare', 'columns', 'Compare as options…', () => askCompare([n.id]), { title: 'What speaks for each, what it costs and what is still open, in one table' })}</div></>}
         {row.length > 1 && <><h3>Work on it apart</h3><div className="acts">{act('own-window', 'board', 'Open in its own window', () => void projectApart(n).catch(oops), { title: 'The same board. Drag components from one window to the other' })}{act('own-board', 'twice', 'Copy to a board of its own', () => void ownBoard(n).catch(oops))}</div></>}
         <h3>Start a new project from this one</h3><div className="acts">{act('begin-structure', 'open', 'From its structure', () => { S.begin(n.id, true); void fit() }, { title: 'Only the resources and how they connect' })}{act('begin-all', 'twice', 'From all of it', () => { S.begin(n.id, false); void fit() })}</div>
         <h3>Undo what changed in it</h3><div className="acts">{act('put-back-ask', 'undo', 'Put it back to how it was…', () => usePutBack.setState({ ask: { project: n.id } }))}</div></>}
+      {picked.length > 1 && picked.every((p) => p.type === 'project') && <div className="row"><button className="solid" data-do="compare" onClick={() => askCompare(ids)}>Compare as options…</button></div>}
       {movable && <details className="fold" key={n ? 'one' : 'several'} open={!n || undefined}><summary data-do="take-to">Copy or move to another project</summary>{later > 0 && <label className="check"><input id="d-follow" type="checkbox" checked={follow} onChange={(e) => S.setTake({ follow: e.target.checked })} />With the {later} that follow{later === 1 ? 's' : ''}</label>}
       <div className="send"><span>A new project</span><button onClick={() => { give(ids, S.addProject(), false) }}>Move</button><button onClick={() => { give(ids, S.addProject(), true) }}>Copy</button></div>{others.map((o) => <div className="send" key={o.id}><i style={{ background: o.data.color }} /><span>{o.data.label}</span><button onClick={() => give(ids, o.id, false)}>Move</button><button onClick={() => give(ids, o.id, true)}>Copy</button></div>)}</details>}
       <div className="foot">{movable && <button title="Ctrl+D" onClick={() => S.duplicate(ids)}>Duplicate</button>}<button className="danger" data-do="remove" title="Del" onClick={() => removeSeen(ids, [])}>Remove</button></div>
@@ -259,9 +263,9 @@ function Toast() {
 
 function Find() {
   const [q, setQ] = useState(''), [i, setI] = useState(0), nodes = useBoard((s) => s.nodes), flow = useReactFlow()
-  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open), plain: useBoard((s) => s.plain), decisions: useBoard((s) => s.decisions), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }).nodes
+  const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open), plain: useBoard((s) => s.plain), decisions: useBoard((s) => s.decisions), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden), peek: useBoard((s) => s.peek) }).nodes
   const hits = q.trim() ? on.filter((n) => `${n.data.label} ${n.data.detail ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
-  const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); if (view === 'services') useBoard.getState().setView('flow'); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
+  const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); closeCompare(); if (view === 'services') useBoard.getState().setView('flow'); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
   return (
     <div className="find">
       <input id="find-board" type="search" placeholder="Find on the board" aria-label="Find on the board" title="Find on the board (Ctrl+F)" value={q} onChange={(e) => { setQ(e.target.value); setI(0) }} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && hits.length) { e.preventDefault(); setI((i + by + hits.length) % hits.length) } if (e.key === 'Enter' && hits[0]) { go(hits[i] ?? hits[0]); e.currentTarget.blur() } if (e.key === 'Escape') { setQ(''); e.currentTarget.blur() } }} />
@@ -377,7 +381,7 @@ function Toolbar() {
 
 /** The patterns on this board. Choosing one lights up the parts that use it. */
 function PatternBar() {
-  const { nodes } = within({ nodes: useBoard((s) => s.nodes), edges: useBoard((s) => s.edges), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden) }), spot = useBoard((s) => s.spot), S = useBoard.getState()
+  const { nodes } = within({ nodes: useBoard((s) => s.nodes), edges: useBoard((s) => s.edges), decisions: useBoard((s) => s.decisions), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden), peek: useBoard((s) => s.peek) }), spot = useBoard((s) => s.spot), S = useBoard.getState()
   const used = patterns.map((p) => ({ ...p, n: nodes.filter((n) => n.data.pattern === p.id).length })).filter((p) => p.n), on = used.find((p) => p.id === spot)
   if (!used.length) return null
   return <>
@@ -400,7 +404,7 @@ const nodeAt = (x: number, y: number) => document.elementsFromPoint(x, y).map((m
 let copied = ''
 function onClipboard(e: ClipboardEvent) {
   const B = useBoard.getState()
-  if (typingIn(e.target, true) || typingIn(document.activeElement, true) || !e.clipboardData) return
+  if (typingIn(e.target, true) || typingIn(document.activeElement, true) || !e.clipboardData || useCompare.getState().id) return
   if (e.type === 'paste') {
     const text = e.clipboardData.getData(CLIP)
     if (!text || B.readOnly) return
@@ -426,28 +430,34 @@ const wide = () => innerWidth > 1100 && !framed, shelfKey = () => `shelf-${wide(
 const shelfWas = () => { try { return (localStorage.getItem(shelfKey()) ?? (wide() ? 'yes' : 'no')) === 'yes' } catch { return wide() } }
 
 export function App() {
-  const { nodes, edges, decisions, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), across = useBoard((s) => s.across), only = useBoard((s) => s.only), hidden = useBoard((s) => s.hidden), board = useMemo(() => shown({ nodes, edges, decisions, view, open, plain, across, only, hidden }), [nodes, edges, decisions, view, open, plain, across, only, hidden]), isOpen = !!opened({ nodes, edges, view, open })
+  const { nodes, edges, decisions, mode, readOnly, past, future } = useBoard(), S = useBoard.getState(), view = useBoard((s) => s.view), open = useBoard((s) => s.open), plain = useBoard((s) => s.plain), across = useBoard((s) => s.across), only = useBoard((s) => s.only), hidden = useBoard((s) => s.hidden), peek = useBoard((s) => s.peek), board = useMemo(() => shown({ nodes, edges, decisions, view, open, plain, across, only, hidden, peek }), [nodes, edges, decisions, view, open, plain, across, only, hidden, peek]), isOpen = !!opened({ nodes, edges, decisions, view, open })
   const disk = useDisk(), flow = useReactFlow<BNode, BEdge>(), far = useViewportStore((s) => s.transform[2] < 0.55)
   const [ask, setAsk] = useState<{ title: string; value: string; go: (v: string) => Promise<void> }>(), [history, setHistory] = useState(false), [noting, setNoting] = useState(false), [picking, setPicking] = useState(false), [shelf, setShelf] = useState(shelfWas), [dead, setDead] = useState('')
   const deciding = useDeciding((s) => decisions.find((d) => d.id === s.id))
+  const comparing = useCompare((s) => decisions.find((d) => d.id === s.id && !d.status))
+  useEffect(() => { if (!comparing) closeCompare() }, [comparing])
   const alt = useRef(false), started = useRef(false)
   stage.flow = flow
   hooks.toBoard = (x, y) => flow.screenToFlowPosition({ x, y })
   // A window with one project: the address remembers it, and what is not in it is not selected either.
+  const away0 = useMemo(() => hiddenOf({ nodes, decisions, hidden, peek }), [nodes, decisions, hidden, peek]), marks = marksOf(decisions).marks
   const mainName = only && nodes.find((n) => n.id === only)?.data.label
   useEffect(() => { if (disk.name) hereOnly(disk.name, only && mainName !== undefined ? { id: only, label: mainName } : undefined) }, [disk.name, only, mainName])
   useEffect(() => {
-    if ((!only && !hidden.length) || !disk.name || !nodes.length) return
+    if ((!only && !away0.length) || !disk.name || !nodes.length) return
     if (only && mainName === undefined) { S.setOnly(); S.say('That project is not on this board any more, so this is the whole board.'); return }
-    const seen = new Set(within({ nodes, edges, only, hidden }).nodes.map((n) => n.id)), unseen = nodes.filter((n) => n.selected && !seen.has(n.id))
+    const seen = new Set(within({ nodes, edges, decisions, only, hidden, peek }).nodes.map((n) => n.id)), unseen = nodes.filter((n) => n.selected && !seen.has(n.id))
     if (!unseen.length) return
     S.select(nodes.filter((n) => n.selected && seen.has(n.id)).map((n) => n.id))
     const made = only && unseen.find((n) => n.type === 'project')
     if (made) S.say(`${made.data.label} is on the board. Choose Whole board at the top to see it.`)
-  }, [nodes, only, hidden, disk.name])
+  }, [nodes, only, away0.join(), disk.name])
+  // When another option is chosen, what is left comes into sight. Who goes to something is on the way there already.
+  const aside = only ? '' : setAside({ nodes, decisions, hidden, peek }).join(), asideWas = useRef({ aside, name: disk.name })
+  useEffect(() => { const was = asideWas.current; asideWas.current = { aside, name: disk.name }; if (was.name === disk.name && was.aside !== aside && !useCursor.getState().on && !useBoard.getState().nodes.some((n) => n.selected)) void fit() }, [aside, disk.name])
   /** Leaves projects out of this window. They stay on the board. */
   const hide = (ids: string[]) => { S.setHidden(ids); if (disk.name) hiddenOn.set(disk.name, ids); void fit() }
-  const offProjects = only ? [] : inOrder(nodes).filter((n) => hidden.includes(n.id))
+  const offProjects = only ? [] : inOrder(nodes).filter((n) => away0.includes(n.id)), back1 = (id: string) => { closeCompare(); if (setAside({ nodes, decisions, hidden, peek }).includes(id)) showOptions([id]); if (hidden.includes(id)) hide(hidden.filter((x) => x !== id)) }
   const [away, setAway] = useState(false), from = useRef<{ x: number; y: number; zoom: number }>(undefined)
   useEffect(() => {
     if (started.current) return
@@ -468,12 +478,12 @@ export function App() {
       const ids = B.nodes.filter((n) => n.selected).map((n) => n.id)
       if (cmd && k === 'z') { e.preventDefault(); e.shiftKey ? B.redo() : B.undo() }
       else if (cmd && k === 'y') { e.preventDefault(); B.redo() }
-      else if (B.view === 'services' && e.key !== 'Escape') { if (cmd && k === 'a') e.preventDefault(); return }
+      else if ((B.view === 'services' || useCompare.getState().id) && e.key !== 'Escape') { if (cmd && k === 'a') e.preventDefault(); return }
       else if (cmd && k === 'd') { e.preventDefault(); B.duplicate(ids) }
       else if (cmd && k === 'a') { e.preventDefault(); if (!opened(B)) B.select(graph(B).nodes.filter((n) => n.type === 'part').map((n) => n.id)) }
       else if (B.view === 'boxes' && ids.length && !cmd && !e.altKey && arrows[e.key]) { e.preventDefault(); e.stopPropagation(); const [x, y] = arrows[e.key], far = e.shiftKey ? 40 : 10; B.nudge(ids, x * far, y * far) }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSeen(ids, B.edges.filter((x) => x.selected).map((x) => x.id)) }
-      else if (e.key === 'Escape') { if (cancelPick()) return; if (useDeciding.getState().id) { openDecision(); return } if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else if (ids.length || B.edges.some((x) => x.selected)) B.select([]); else B.setSpot() }
+      else if (e.key === 'Escape') { if (cancelPick()) return; if (useCompare.getState().id) { closeCompare(); return } if (useDeciding.getState().id) { openDecision(); return } if (B.held) B.setHeld(); else if (B.step) B.setStep(); else if (opened(B)) { B.select([]); B.setOpen() } else if (ids.length || B.edges.some((x) => x.selected)) B.select([]); else B.setSpot() }
     }
     const move = (e: PointerEvent) => { mouse.x = e.clientX; mouse.y = e.clientY }, clips = ['copy', 'cut', 'paste'] as const
     addEventListener('keydown', key, true); addEventListener('keyup', key, true); addEventListener('pointermove', move, true); clips.forEach((c) => document.addEventListener(c, onClipboard))
@@ -494,7 +504,7 @@ export function App() {
     if (leaves) { useBoard.getState().setDropOn(undefined); reach(p, projectOf(useBoard.getState().past.at(-1)?.nodes ?? [], n.id)?.id, heldText(all.map((m) => m.id), n.id)); return }
     comeBack()
     const now = useBoard.getState().nodes, me = now.find((m) => m.id === n.id)!, a = abs(now, me), s = size(me)
-    useBoard.getState().setDropOn(boxAt(within({ nodes: now, edges: [], only: useBoard.getState().only, hidden: useBoard.getState().hidden }).nodes, { x: a.x + s.w / 2, y: a.y + (me.type === 'area' ? 20 : s.h / 2) }, withInside(now, all.map((m) => m.id)))?.id)
+    useBoard.getState().setDropOn(boxAt(within({ ...useBoard.getState(), nodes: now, edges: [] }).nodes, { x: a.x + s.w / 2, y: a.y + (me.type === 'area' ? 20 : s.h / 2) }, withInside(now, all.map((m) => m.id)))?.id)
   }, [])
   /** Our own menu in place of the browser's. Text fields keep theirs. */
   const menu = (e: { preventDefault(): void; clientX: number; clientY: number }, what: { node?: string; edge?: string }) => {
@@ -538,7 +548,7 @@ export function App() {
   if (dead) return <main className="dead"><h1>The board could not be opened</h1><p>{dead}</p><button className="solid" onClick={() => location.reload()}>Try again</button></main>
   return (
     <div className="app">
-      <header>
+      <header onClickCapture={(e) => { if (comparing && e.target instanceof Element && e.target.closest('nav button, [data-view], [data-do=notes], [data-do=versions]')) closeCompare() }}>
         <button className="icon" data-tour="shelf" aria-label="Show or hide components" title={shelf ? 'Hide the components' : 'Show the components you can add'} aria-pressed={shelf} onClick={() => showShelf(!shelf)}><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2" /><path d="M8 3v14" /></svg></button>
         <Files ask={(title, value, go) => setAsk({ title, value, go })} />
         <span className={`saved ${disk.state}`} title={disk.problem}>{disk.looking ? 'Old version' : disk.state === 'saved' ? 'Saved' : disk.state === 'saving' ? 'Saving' : 'Not saved'}</span>
@@ -560,16 +570,16 @@ export function App() {
             <div className="tabs" onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY }}>
             {only && <button data-do="whole-board" title="This window shows one project. Show all of them here" onClick={() => { S.setOnly(); void fit() }}>Whole board</button>}
             {!only && <button onClick={() => { if (view === 'services') document.querySelector('.services')?.scrollTo({ top: 0, behavior: 'smooth' }); else void fit() }} title={view === 'services' ? 'Back to the top' : 'Fit all projects in the window'}>All</button>}
-            {projects.map((p) => <span className="tab" key={p.id} onContextMenu={(e) => menu(e, { node: p.id })}><button title={`Go to ${p.data.label}`} onClick={() => zoomTo(p)}><i style={{ background: p.data.color }} /><span>{p.data.label}</span></button><MoreButton name={p.data.label} what={{ node: p.id }} more={menu} /></span>)}
-            {offProjects.map((p) => <button key={p.id} className="off" data-show={p.id} title={`${p.data.label} is hidden. Click to show it`} aria-label={`Show ${p.data.label}`} onClick={() => hide(hidden.filter((id) => id !== p.id))}><Icon id="hide" /><span>{p.data.label}</span></button>)}
+            {projects.map((p) => <span className="tab" key={p.id} onContextMenu={(e) => menu(e, { node: p.id })}><button title={`Go to ${p.data.label}`} onClick={() => zoomTo(p)}><i style={{ background: p.data.color }} /><span>{p.data.label}</span>{marks.has(p.id) && <span className={`tabmark m-${marks.get(p.id)}`} role="img" aria-label={markName[marks.get(p.id)!]} title={markName[marks.get(p.id)!]}><Sign mark={marks.get(p.id)!} /></span>}</button><MoreButton name={p.data.label} what={{ node: p.id }} more={menu} /></span>)}
+            {offProjects.map((p) => <button key={p.id} className="off" data-show={p.id} title={hidden.includes(p.id) ? `${p.data.label} is hidden. Click to show it` : `${p.data.label} was not chosen. Click to show it anyway`} aria-label={`Show ${p.data.label}${hidden.includes(p.id) ? '' : ', which was not chosen'}`} onClick={() => back1(p.id)}>{hidden.includes(p.id) ? <Icon id="hide" /> : <Sign mark="not" />}<span>{p.data.label}</span></button>)}
             </div>
             {!only && <button data-do="add-project" disabled={readOnly} onClick={() => { S.addProject(); void fit() }}>+ Project</button>}
           </nav>
-          {view !== 'services' && nodes.length > 0 && <Toolbar />}
+          {view !== 'services' && !comparing && nodes.length > 0 && <Toolbar />}
         </div>
       </header>
       <div className="body">
-        {shelf && !readOnly && view !== 'services' && <Library pick={() => setPicking(true)} />}
+        {shelf && !readOnly && !comparing && view !== 'services' && <Library pick={() => setPicking(true)} />}
         <main className={`stage ${view} ${isOpen ? 'opened' : ''} ${plain && view === 'flow' ? 'plain' : ''} ${across && view === 'flow' ? 'across' : ''} ${gliding ? 'gliding' : ''} ${picking2 ? 'choosing' : ''} ${far ? 'far' : ''}`} style={{ '--dot': dot } as CSSProperties} onPointerDownCapture={(e) => { getSelection()?.removeAllRanges(); mouse.down = { x: e.clientX, y: e.clientY }; mouse.was = useBoard.getState().nodes.filter((n) => n.selected).map((n) => n.id) }} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }); S.setDropOn(boxAt(projectsShown(), p)?.id) }} onDragLeave={() => S.setDropOn(undefined)}
           onDrop={(e) => { e.preventDefault(); S.setDropOn(undefined); const raw = e.dataTransfer.getData('application/x-board'); if (raw && !readOnly) { const d = JSON.parse(raw); place(d.kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), d.area) } }}>
           <ReactFlow<BNode, BEdge> nodes={board.nodes} edges={board.edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={S.onNodesChange} onEdgesChange={S.onEdgesChange}
@@ -611,6 +621,7 @@ export function App() {
             {nodes.length > 0 && <MiniMap pannable zoomable nodeColor={(n) => (n.type === 'project' ? (n.data as BNode['data']).color ?? '#888' : n.type === 'area' ? '#ffffff66' : '#ffffffcc')} nodeStrokeWidth={0} />}
           </ReactFlow>
           {view === 'services' && <Services />}
+          {comparing && <CompareTable key={comparing.id} d={comparing} />}
           {!nodes.length && disk.name && <div className="blank"><h1>This board is empty</h1><p>How do you want to begin?</p>
             <div className="begin">
               <button data-do="begin-library" onClick={() => setPicking(true)}><Icon id="all" /><b>Start from a library</b><small>A ready-made architecture, such as LangGraph. Change what you like.</small></button>
@@ -621,7 +632,7 @@ export function App() {
           {disk.state === 'failed' && <div className="old warn" role="alert">{disk.problem}</div>}
           <Toast />
         </main>
-        {history ? <Versions close={() => setHistory(false)} /> : deciding && !readOnly ? <DecisionPanel key={deciding.id} d={deciding} /> : noting ? <Notes close={() => setNoting(false)} /> : !readOnly && <Details hide={hide} more={menu} />}
+        {history ? <Versions close={() => setHistory(false)} /> : comparing ? null : deciding && !readOnly ? <DecisionPanel key={deciding.id} d={deciding} /> : noting ? <Notes close={() => setNoting(false)} /> : !readOnly && <Details hide={hide} more={menu} />}
       </div>
       {ask && <Ask q={ask} done={() => setAsk(undefined)} />}
       {picking && <LibraryPicker done={() => setPicking(false)} added={() => {
@@ -637,6 +648,7 @@ export function App() {
       <Picking />
       <PutBackDialog />
       <CostDialog go={goToNote} />
+      <AskCompare />
       <Menu hide={hide} apart={(n) => void projectApart(n).catch(oops)} oops={oops} zoomTo={zoomTo} fit={() => void fit()} ownBoard={(n) => void ownBoard(n).catch(oops)} paste={copied ? () => pasteText(copied) : undefined} />
       <ClaudeCursor />
     </div>
