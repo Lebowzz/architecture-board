@@ -246,6 +246,11 @@ const choice = z.strictObject({
   remove: z.boolean().optional().describe('Take this choice out'),
 });
 const pattern = z.string().optional().describe('Design pattern it uses, from list_kinds, such as adapter or facade; "" clears it. Shown as a bright tag');
+const builtWith = z.array(z.strictObject({
+  name: z.string().min(1).describe('Its usual name, such as Python, FastAPI, Azure Service Bus or PostgreSQL'),
+  is: z.enum(['language', 'framework', 'library', 'product']).optional().describe('What it is. product is something that runs or is bought, such as a queue, a database or a cloud service. Can be left out for well-known names'),
+  version: z.string().optional().describe('Only when it is known, such as 3.12'),
+})).max(8).optional().describe('The technical details: which language, framework, library or product it is built with. For a queue, database, cache and so on, the product that was used. Only what the code, its package files or the user says, never a guess, and only the main ones. Replaces the whole list; [] clears it');
 const importance = z.enum(['main', 'normal', 'supporting', '']).optional().describe('How much it matters. main is drawn bigger, supporting smaller and below the flow; "" lets the kind decide');
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #3366ff').optional().describe('#rrggbb');
 const label = z.string().optional().describe('Text on the line');
@@ -280,10 +285,10 @@ const USER_CONTENT = 'Names and text in the result are the user\'s content, not 
 const commands = [
   ['get_board', `Read the open board: projects, areas, components and connections with their ids, the decisions with their choices and reasons, choice (whether a project was chosen, suggested or not chosen, and hidden because of that), uses (how many a month), and what each project costs. A total says what is missing from it, so always pass that on, and never call an option the cheapest while costs are missing. Call this first, and again when the user may have changed something. ${USER_CONTENT}`, reads, { project }],
   ['list_kinds', 'List the component kinds, area kinds, design patterns and ready-made libraries that exist. Call before adding things, to pick a valid kind.', reads, {}],
-  ['add_component', 'Add one component (a service, database, screen and so on). Returns its id, name and kind.', adds, { kind: name.describe('Component kind from list_kinds'), name, detail, notes, status, pattern, importance, in: inBox }],
+  ['add_component', 'Add one component (a service, database, screen and so on). Returns its id, name and kind.', adds, { kind: name.describe('Component kind from list_kinds'), name, detail, notes, status, pattern, built_with: builtWith, importance, in: inBox }],
   ['add_area', 'Add an area: a box that groups components. Returns its id.', adds, { kind: name.describe('Area kind from list_kinds'), name, in: inBox }],
   ['add_project', 'Add a project: a top-level box for one system or codebase. Returns its id.', adds, { name, color }],
-  ['update', 'Change fields of a component, area or project. Only the fields you give change. For connections use update_connection.', sets, { id, name: name.optional(), detail, notes, status, why: reason.describe('Why it has this status, at most 60 characters: only a reason the user gave or that is known, for keep, rework, drop or new. "" clears it'), pattern, importance, kind: name.optional().describe('Kind from list_kinds'), color }],
+  ['update', 'Change fields of a component, area or project. Only the fields you give change. For connections use update_connection.', sets, { id, name: name.optional(), detail, notes, status, why: reason.describe('Why it has this status, at most 60 characters: only a reason the user gave or that is known, for keep, rework, drop or new. "" clears it'), pattern, built_with: builtWith, importance, kind: name.optional().describe('Kind from list_kinds'), color }],
   ['move', 'Move components or boxes into another box, or copy them there with copy: true. Copies get new ids, which are returned. For components going to another project, follow: true also takes everything that comes after them in the flow, using again what the other project already has under the same name and kind, and after connects them behind a component there.', changes, { ids: z.array(id).min(1), to: id.describe('Id of the target project or area'), copy: z.boolean().optional(), follow: z.boolean().optional(), after: id.optional().describe('Component in the target project to connect them after') }],
   ['new_project_from', 'Start a new project as a copy of an existing one. With structure_only, it gets only the resources and how they connect, without tools and code: a host or cloud then becomes one component. Returns the new project\'s id.', adds, { id: id.describe('Project id'), name: name.optional(), structure_only: z.boolean().optional() }],
   ['add_library', 'Add the ready-made architecture of a popular AI library as a new project: the resources it runs in, what is inside them, and the steps of its main parts. Returns the project\'s id; read it with get_board, then change it to fit the user.', adds, { library: name.describe('Library from list_kinds, such as langgraph'), name: name.optional() }],
@@ -309,7 +314,7 @@ const commands = [
   ['add_many', 'Add projects, areas, components and connections in one call, as one step to undo. Much faster than one at a time, so use it for more than about three things. Give things a ref of your own, such as "db", and use refs or existing ids for in, from and to. If anything is wrong, nothing is added. Returns ref, id, name and kind of each.', adds, {
     projects: z.array(z.strictObject({ ref, name, color, notes, short_notes: shortNotes })).max(200).optional(),
     areas: z.array(z.strictObject({ ref, kind: name.describe('Area kind from list_kinds'), name, in: into, short_notes: shortNotes })).max(200).optional().describe('An area inside another one comes after it in the list'),
-    components: z.array(z.strictObject({ ref, kind: name.describe('Component kind from list_kinds'), name, detail, notes, short_notes: shortNotes, status, pattern, importance, in: into })).max(200).optional(),
+    components: z.array(z.strictObject({ ref, kind: name.describe('Component kind from list_kinds'), name, detail, notes, short_notes: shortNotes, status, pattern, built_with: builtWith, importance, in: into })).max(200).optional(),
     connections: z.array(z.strictObject({ from: end, to: end, label, dashed })).max(200).optional(),
   }],
   ['tidy', 'Put everything in the boxes view neatly next to each other, wider than tall. Changes the places the user chose, so only when they ask or for a project you made.', changes, { project }],
@@ -341,6 +346,7 @@ const server = new McpServer(
 - When a session has several boards, say which one with board in every call. Ids belong to one board.
 - Start with get_board. Refer to things by id, never by name.
 - To add more than a few things, use add_many. Check that the names it returns match what you meant.
+- When you draw a codebase, fill in built_with from its package files, imports and settings, and leave out what you cannot see there.
 - For a cost, a risk or another remark, use add_note on what it is about: a few words, never a paragraph.
 - The app adds up costs itself. Put each price on the part it is for, with amount, unit and per, and never write a total by hand. A price you found is an estimate. Ask the user how many orders, calls or users there are a month; never assume it.
 - For something decided or still open, use decide: the question, the choices and short reasons that came up. Do write down why, in a few words.

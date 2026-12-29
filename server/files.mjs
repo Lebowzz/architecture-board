@@ -21,11 +21,11 @@ const boardPath = (name) => path.join(home, cleanName(name) + EXT)
 const versionDir = (name) => path.join(home, '.versions', cleanName(name))
 /** The newest kind of file this app can read. Raise it, here and in src/store.ts, when an older app would lose something. */
 const FORMAT = 2
-/** What is saved of a board. Files with decisions, uses or costs that are added up keep it under `content`: versions of the app from before those (1.12.2 and older) do not look at `format`, but find no board there and refuse the file, instead of saving it without them. */
+/** What is saved of a board. Files with decisions, uses, costs that are added up or what something is built with keep it under `content`: versions of the app from before those (1.12.2 and older) do not look at `format`, but find no board there and refuse the file, instead of saving it without them. */
 function packed({ nodes, edges, decisions, uses }) {
   const extra = { ...(decisions?.length ? { decisions } : {}), ...(uses && Object.keys(uses).length ? { uses } : {}) }
-  const costs = nodes.some((n) => Array.isArray(n?.data?.pins) && n.data.pins.some((p) => p?.amount !== undefined || p?.out))
-  return costs || Object.keys(extra).length ? { format: 2, content: { nodes, edges, ...extra } } : { format: 1, board: { nodes, edges } }
+  const newer = nodes.some((n) => n?.data?.tech?.length || Array.isArray(n?.data?.pins) && n.data.pins.some((p) => p?.amount !== undefined || p?.out))
+  return newer || Object.keys(extra).length ? { format: 2, content: { nodes, edges, ...extra } } : { format: 1, board: { nodes, edges } }
 }
 function unpacked(f) {
   if (f.format > FORMAT) throw new Problem(422, 'This board was saved by a newer version of Architecture board. Update the app to open it. Nothing was changed.')

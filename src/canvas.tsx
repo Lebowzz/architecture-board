@@ -2,6 +2,7 @@ import { Fragment, memo, type CSSProperties } from 'react'
 import { EdgeLabelRenderer, Handle, NodeResizer, Position, getBezierPath, useInternalNode, useViewportStore, type EdgeProps, type NodeProps } from '@xyflow/react'
 import { AreaIcon, H, Shape, W, kindOf } from './kinds'
 import { PatternIcon, patternOf } from './patterns'
+import { ALL, spotted } from './tech'
 import { graph, opened, trail } from './flow'
 import { fitWords } from './fit'
 import { ProjectHead } from './costview'
@@ -23,7 +24,7 @@ export function useDim(id: string, edge = false) {
     }
     const parts = s.nodes.filter((n) => n.selected && n.type === 'part')
     if (!parts.length && !link && s.spot) {
-      const has = (n: string) => s.nodes.some((m) => m.id === n && m.data.pattern === s.spot), e = edge && s.edges.find((x) => x.id === id)
+      const has = (n: string) => s.nodes.some((m) => m.id === n && !!spotted(m.data, s.spot)), e = edge && s.edges.find((x) => x.id === id)
       return e ? !has(e.source) && !has(e.target) : !has(id)
     }
     if (parts.length !== 1 && !link) return false
@@ -36,7 +37,7 @@ export function useDim(id: string, edge = false) {
 }
 
 export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
-  const kind = kindOf(data.kind), far = useDim(id), target = useBoard((s) => s.held?.after === id), dim = far && !data.near, pattern = patternOf(data.pattern), [t, r, b, l] = kind.pad
+  const kind = kindOf(data.kind), far = useDim(id), target = useBoard((s) => s.held?.after === id), dim = far && !data.near, pattern = patternOf(data.pattern), hit = useBoard((s) => (s.spot?.startsWith(ALL) ? spotted(data, s.spot) : undefined)), [t, r, b, l] = kind.pad
   // On a note, the text is the point, so without a short line it shows its longer one.
   const detail = data.detail || (kind.cat === 'notes' ? data.notes : undefined), fit = fitWords(data.label, detail, W - l - r, H - t - b)
   const style = { padding: `${t}px ${r}px ${b}px ${l}px`, textAlign: kind.align ?? 'center', '--near': `${fit.near}px`, '--far': `${fit.far}px`, '--small': `${fit.small}px`, '--rows': fit.rows } as CSSProperties
@@ -47,6 +48,7 @@ export const Part = memo(({ id, data, selected }: NodeProps<BNode>) => {
       <div className="words" style={style}><b><Breakable text={data.label} /></b>{detail && fit.rows > 0 && <small>{detail}</small>}</div>
       {data.status && <span className={`status s-${data.status}`}>{statuses.find((s) => s.id === data.status)!.name}</span>}
       {pattern && <span className="pattern" title={pattern.hint}><PatternIcon id={pattern.id} />{pattern.name}</span>}
+      {hit && <span className="techhit">{hit}</span>}
       {!!data.stages?.length && <span className={`inside ${data.status ? 'beside' : ''}`}>{data.stages.reduce((n, s) => n + s.steps.length, 0)} steps</span>}
       {data.first && <span className="first">Start</span>}
       {data.place && <span className="place">{data.place}</span>}

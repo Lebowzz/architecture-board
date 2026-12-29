@@ -1,7 +1,9 @@
 import { layout } from './layout'
 import type { Stage } from './steps'
+import { techOf } from './tech'
 
 const tags: Record<string, string> = { s7: 'scheduled', n3: 'gateway', n4: 'facade' }
+const builtWith: Record<string, string> = { s2: 'JavaScript', s4: 'PHP 7.4, Laravel', s5: 'PHP 7.4, Laravel', s6: 'PHP 7.4', s7: 'PHP 7.4', s9: 'MySQL 8', n4: 'Python 3.12, FastMCP', n5: 'Python 3.12, FastAPI, SQLAlchemy', n6: 'RabbitMQ', n7: 'Claude', n8: 'pgvector', n9: 'PostgreSQL 17' }
 const inside: Record<string, Stage[]> = {
   n4: [
     { name: 'Understand the request', steps: [{ id: 'call', name: 'The assistant calls a tool', kind: 'trigger', detail: '“Find me a warm jacket”' }, { id: 'which', name: 'Search or order?', kind: 'decision', next: [{ to: 'find', label: 'search' }, { to: 'order', label: 'order' }] }] },
@@ -9,7 +11,7 @@ const inside: Record<string, Stage[]> = {
     { name: 'Answer', steps: [{ id: 'answer', name: 'Answer the assistant', kind: 'end', detail: 'Products or an order number' }] },
   ],
 }
-const tagged = (b: ReturnType<typeof layout>) => ({ ...b, nodes: b.nodes.map((n) => (tags[n.id] || inside[n.id] ? { ...n, data: { ...n.data, pattern: tags[n.id], stages: inside[n.id] } } : n)) })
+const tagged = (b: ReturnType<typeof layout>) => ({ ...b, nodes: b.nodes.map((n) => (tags[n.id] || inside[n.id] || builtWith[n.id] ? { ...n, data: { ...n.data, pattern: tags[n.id], stages: inside[n.id], tech: techOf(builtWith[n.id]) } } : n)) })
 
 /** A made-up online shop, to show what a board looks like. */
 export const example = () => tagged(layout([

@@ -1,5 +1,6 @@
 // Decisions: a question, the choices, one pick and a few words why. They are one list on the board, next to the
 // components and connections, so copying or removing a component does not copy or lose them.
+import { techText } from './tech'
 import { shownText } from './costs'
 import type { BNode, PinKind, Status } from './store'
 
@@ -169,7 +170,7 @@ export function bring(list: Decision[], came: Decision[], is: (id: string) => bo
 
 // ---- What the board shows
 /** One thing under a component or beside a project: a note, a question, or an answer with its reason in grey. */
-export type Line = { id: string; kind: PinKind | 'more'; text: string; why?: string }
+export type Line = { id: string; kind: PinKind | 'tech' | 'more'; text: string; why?: string }
 /** The most lines under one thing. A reason is a line too. */
 export const LINES = 4
 export function linesOf(n: BNode, mine: Decision[]): Line[] {
@@ -181,8 +182,9 @@ export function linesOf(n: BNode, mine: Decision[]): Line[] {
   ]
   let used = 0, some = 0
   while (some < all.length && used + (all[some].why ? 2 : 1) <= LINES) used += all[some++].why ? 2 : 1
-  const rest = all.slice(some)
-  return rest.length ? [...all.slice(0, some), { id: 'more', kind: 'more', text: `+${rest.length}`, why: rest.map((l) => l.text).join('\n') }] : all
+  // What it is built with is one more line, and always the first.
+  const rest = all.slice(some), tech: Line[] = n.data.tech?.length ? [{ id: 'tech', kind: 'tech', text: n.data.tech.map(techText).join(' · ') }] : []
+  return rest.length ? [...tech, ...all.slice(0, some), { id: 'more', kind: 'more', text: `+${rest.length}`, why: rest.map((l) => l.text).join('\n') }] : [...tech, ...all]
 }
 let kept: { nodes?: BNode[]; list?: Decision[]; out?: BNode[] } = {}
 const made = new WeakMap<BNode, { list: Decision[]; to: BNode }>()
@@ -192,7 +194,7 @@ export function withLines(nodes: BNode[], list: Decision[] = []): BNode[] {
   const on = new Map<string, Decision[]>()
   for (const d of list) if (d.on) on.set(d.on, [...(on.get(d.on) ?? []), d])
   const out = nodes.map((n) => {
-    if (!n.data.pins?.length && !on.has(n.id)) return n
+    if (!n.data.pins?.length && !n.data.tech?.length && !on.has(n.id)) return n
     const was = made.get(n)
     if (was?.list === list) return was.to
     const lines = linesOf(n, on.get(n.id) ?? []), to = lines.length ? { ...n, data: { ...n.data, lines } } : n

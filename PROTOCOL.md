@@ -47,12 +47,12 @@ Ids are strings from `get_board`. "Box" means a project or an area. Statuses: `k
 
 | cmd | args | result |
 |---|---|---|
-| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color,short_notes,total?,choice?:{is,decision,hidden?}}] (`is`: `chosen`, `suggested` or `not chosen`), areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,short_notes:[{id,kind,text,…cost}],status,status_why,pattern,importance,steps,in,project,from}], connections:[{id,from,to,label,dashed}], decisions:[{id,on,about,why_status?,question,open,date,turned,learned,look_back,look_back_now?,before,choices:[{id,text,yes,no,project,chosen?,suggested?}]}], uses }`. `about` is a name; `on` is left out when it is gone. The text of a cost is the one on the board, so it says the amount that counts |
+| `get_board` | `project?` (id) | `{ file, projects:[{id,name,color,short_notes,total?,choice?:{is,decision,hidden?}}] (`is`: `chosen`, `suggested` or `not chosen`), areas:[{id,name,kind,in}], components:[{id,name,kind,detail,notes,short_notes:[{id,kind,text,…cost}],status,status_why,pattern,built_with:[{is,name,version?}],importance,steps,in,project,from}], connections:[{id,from,to,label,dashed}], decisions:[{id,on,about,why_status?,question,open,date,turned,learned,look_back,look_back_now?,before,choices:[{id,text,yes,no,project,chosen?,suggested?}]}], uses }`. `about` is a name; `on` is left out when it is gone. The text of a cost is the one on the board, so it says the amount that counts |
 | `list_kinds` | | `{ components:[{kind,name,category,hint}], areas:[{kind,name,hint}], patterns:[{pattern,name,hint}] }` |
-| `add_component` | `kind, name, detail?, notes?, status?, pattern?, importance?, in?` (box id) | `{ id, name, kind }` |
+| `add_component` | `kind, name, detail?, notes?, status?, pattern?, built_with?, importance?, in?` (box id) | `{ id, name, kind }` |
 | `add_area` | `kind, name, in?` | `{ id }` |
 | `add_project` | `name, color?` (`#rrggbb`) | `{ id }` |
-| `update` | `id, name?, detail?, notes?, status?, why?, pattern?, importance?, kind?, color?` (`why`: up to 60 characters, why it has this status) | `{ id }` |
+| `update` | `id, name?, detail?, notes?, status?, why?, pattern?, built_with?, importance?, kind?, color?` (`built_with`: up to 8 of `{name, is?, version?}`, where `is` is `language`, `framework`, `library` or `product` and can be left out for well-known names; `[]` clears it. `why`: up to 60 characters, why it has this status) | `{ id }` |
 | `move` | `ids[], to` (box id), `copy?, follow?, after?` (component id) | `{ ids[] }` (new ids when copied) |
 | `move_project` | `id`, `before?` (projects; without it, last) | `{ order }` |
 | `add_library` | `library` (from `list_kinds`), `name?` | `{ id }` (project) |

@@ -2,8 +2,9 @@
 // Written from each library's own documentation (`docs`), last checked in December 2026.
 import { layout, type Band, type Link } from './layout'
 import type { Stage, Step, StepKind } from './steps'
+import { techOf } from './tech'
 
-type Plan = { bands: Band[]; links: Link[]; patterns: Record<string, string>; main: string[]; steps: Record<string, Stage[]> }
+type Plan = { bands: Band[]; links: Link[]; patterns: Record<string, string>; /** Only what the documentation names */ builtWith: Record<string, string>; main: string[]; steps: Record<string, Stage[]> }
 export type Library = { id: string; name: string; what: string; docs: string; color: string; plan: Plan }
 
 const step = (id: string, kind: StepKind, name: string, detail?: string, more: Partial<Step> = {}): Step => ({ id, kind, name, detail, ...more })
@@ -29,6 +30,7 @@ export const libraries: Library[] = [
         ] },
       ],
       links: [['user', 'page', 'asks'], ['page', 'agent', 'sends'], ['agent', 'prompt', 'follows'], ['agent', 'middleware', 'goes through'], ['agent', 'model', 'thinks with'], ['agent', 'tools', 'calls'], ['agent', 'search', 'calls'], ['search', 'retriever'], ['retriever', 'embed', 'embeds question'], ['retriever', 'vectors', 'searches'], ['tools', 'systems'], ['agent', 'memory', 'saves state'], ['agent', 'trace', 'traces', 'dashed'], ['ingest', 'docs', 'reads'], ['ingest', 'embed', 'embeds chunks'], ['ingest', 'vectors', 'writes']],
+      builtWith: { agent: 'Python, LangChain', tools: 'Python', retriever: 'LangChain' },
       patterns: { agent: 'orchestrator', middleware: 'policy', search: 'adapter', ingest: 'pipeline' }, main: ['agent'],
       steps: {
         agent: [
@@ -56,6 +58,7 @@ export const libraries: Library[] = [
         { id: 'out', kind: 'zone', label: 'Outside services', rows: [[['model', 'model', 'Chat model', 'Any provider'], ['systems', 'external', 'Your systems', 'What the tools call'], ['trace', 'monitor', 'LangSmith', 'Traces and deployment']]] },
       ],
       links: [['user', 'page', 'asks'], ['page', 'server', 'starts a run'], ['server', 'runs', 'creates the run'], ['server', 'wake', 'signals'], ['wake', 'queue', 'wakes'], ['queue', 'runs', 'claims next run'], ['queue', 'graph', 'runs'], ['graph', 'state', 'reads and updates'], ['graph', 'nodes', 'runs'], ['nodes', 'prompt', 'follows'], ['nodes', 'model', 'thinks with'], ['nodes', 'tools', 'calls'], ['tools', 'systems'], ['graph', 'checks', 'saves each step'], ['nodes', 'store', 'remembers'], ['graph', 'trace', 'traces', 'dashed']],
+      builtWith: { graph: 'Python, LangGraph', nodes: 'Python', runs: 'PostgreSQL', checks: 'PostgreSQL', store: 'PostgreSQL', wake: 'Redis' },
       patterns: { server: 'facade', queue: 'worker', graph: 'state', wake: 'pubsub' }, main: ['graph'],
       steps: {
         graph: [
@@ -85,6 +88,7 @@ export const libraries: Library[] = [
         ] },
       ],
       links: [['user', 'page', 'asks'], ['page', 'server', 'runs a workflow'], ['server', 'flow', 'starts'], ['flow', 'agent', 'asks'], ['agent', 'model', 'thinks with'], ['agent', 'tool', 'calls'], ['agent', 'tools', 'calls'], ['tools', 'systems'], ['tool', 'retriever', 'first'], ['retriever', 'embed', 'embeds question'], ['retriever', 'vectors', 'searches'], ['retriever', 'post', 'nodes'], ['post', 'synth', 'best nodes'], ['synth', 'model', 'writes with'], ['ingest', 'docs', 'reads'], ['ingest', 'parse', 'parses', 'dashed'], ['ingest', 'embed', 'embeds nodes'], ['ingest', 'vectors', 'writes']],
+      builtWith: { flow: 'Python, LlamaIndex', agent: 'Python, LlamaIndex', tools: 'Python', retriever: 'LlamaIndex', ingest: 'Python, LlamaIndex' },
       patterns: { server: 'facade', flow: 'orchestrator', tool: 'facade', ingest: 'pipeline' }, main: ['flow', 'agent'],
       steps: {
         flow: [
@@ -111,6 +115,7 @@ export const libraries: Library[] = [
         { id: 'out', kind: 'zone', label: 'Outside services', rows: [[['model', 'model', 'LLM', 'Each agent can have its own'], ['embed', 'model', 'Embedding model', 'For memory and knowledge'], ['systems', 'external', 'Web and your systems', 'What the tools call']]] },
       ],
       links: [['user', 'page', 'asks'], ['page', 'flow', 'kickoff'], ['flow', 'crew', 'starts'], ['flow', 'state', 'saves'], ['crew', 'tasks', 'runs in order'], ['tasks', 'research', 'first'], ['tasks', 'writer', 'then'], ['research', 'tools', 'uses'], ['research', 'model', 'thinks with'], ['writer', 'model', 'thinks with'], ['tools', 'systems'], ['crew', 'memory', 'remembers'], ['crew', 'know', 'looks up'], ['memory', 'embed', 'embeds'], ['know', 'embed', 'embeds']],
+      builtWith: { flow: 'Python, CrewAI', crew: 'Python, CrewAI', memory: 'LanceDB', know: 'Qdrant', state: 'SQLite' },
       patterns: { flow: 'orchestrator', crew: 'facade' }, main: ['flow', 'crew'],
       steps: {
         flow: [
@@ -137,6 +142,7 @@ export const libraries: Library[] = [
         { id: 'out', kind: 'zone', label: 'Outside services', rows: [[['model', 'model', 'OpenAI model', 'Responses API by default'], ['trace', 'monitor', 'Traces dashboard', 'On by default', undefined, 'Set OPENAI_AGENTS_DISABLE_TRACING=1 to turn it off.'], ['systems', 'external', 'Your systems', 'What the tools call']]] },
       ],
       links: [['user', 'page', 'asks'], ['page', 'runner', 'Runner.run'], ['runner', 'guard', 'checks with'], ['runner', 'session', 'loads and saves'], ['runner', 'triage', 'starts'], ['triage', 'billing', 'hands over'], ['triage', 'support', 'hands over'], ['triage', 'model', 'thinks with'], ['billing', 'model', 'thinks with'], ['support', 'model', 'thinks with'], ['billing', 'tools', 'calls'], ['support', 'mcp', 'calls'], ['tools', 'systems'], ['mcp', 'systems'], ['runner', 'trace', 'traces', 'dashed']],
+      builtWith: { runner: 'Python, OpenAI Agents SDK', triage: 'OpenAI Agents SDK', tools: 'Python', session: 'SQLite' },
       patterns: { runner: 'orchestrator', guard: 'policy', triage: 'strategy', mcp: 'adapter' }, main: ['runner', 'triage'],
       steps: {
         runner: [
@@ -162,6 +168,7 @@ export const libraries: Library[] = [
         { id: 'out', kind: 'zone', label: 'Outside services', rows: [[['model', 'model', 'Claude', 'API, Bedrock or Google Cloud'], ['trace', 'monitor', 'OpenTelemetry', 'Traces, costs, logs'], ['systems', 'external', 'Your systems', 'What the tools call']]] },
       ],
       links: [['user', 'page', 'asks'], ['page', 'server', 'sends the task'], ['server', 'agent', 'starts'], ['server', 'keys', 'gets the key'], ['agent', 'perm', 'asks first'], ['agent', 'model', 'thinks with'], ['agent', 'built', 'uses'], ['agent', 'sub', 'hands work to'], ['agent', 'mcp', 'calls'], ['sub', 'model', 'thinks with'], ['built', 'work', 'reads and writes'], ['mcp', 'systems'], ['agent', 'store', 'mirrors transcript'], ['agent', 'trace', 'traces', 'dashed']],
+      builtWith: { server: 'Claude Agent SDK', agent: 'Claude Agent SDK' },
       patterns: { server: 'facade', agent: 'orchestrator', perm: 'policy', mcp: 'adapter' }, main: ['agent'],
       steps: {
         agent: [
@@ -191,6 +198,7 @@ export const libraries: Library[] = [
         ] },
       ],
       links: [['user', 'page', 'asks'], ['page', 'server', 'sends'], ['server', 'flow', 'runs'], ['server', 'session', 'keeps the session'], ['server', 'identity', 'signs in', 'dashed'], ['flow', 'code', 'runs'], ['flow', 'agent', 'runs'], ['flow', 'checks', 'saves each round'], ['agent', 'middleware', 'goes through'], ['agent', 'context', 'gets context'], ['context', 'session', 'reads and writes'], ['agent', 'model', 'thinks with'], ['agent', 'tools', 'calls'], ['agent', 'mcp', 'calls'], ['tools', 'systems'], ['mcp', 'systems'], ['flow', 'trace', 'traces', 'dashed']],
+      builtWith: { flow: 'Microsoft Agent Framework', agent: 'Microsoft Agent Framework' },
       patterns: { server: 'facade', flow: 'orchestrator', middleware: 'policy', mcp: 'adapter' }, main: ['flow', 'agent'],
       steps: {
         flow: [
@@ -211,5 +219,5 @@ export const libraries: Library[] = [
 /** The library as a board with one project on it. */
 export function libraryBoard(l: Library, label = l.name) {
   const p = l.plan, b = layout([{ id: l.id, label, color: l.color, bands: p.bands, links: p.links }], 3)
-  return { ...b, nodes: b.nodes.map((n) => ({ ...n, data: { ...n.data, pattern: p.patterns[n.id], stages: p.steps[n.id], ...(p.main.includes(n.id) && { level: 'main' as const }), ...(n.type === 'project' && { notes: `${l.what}.\nDocumentation: ${l.docs}` }) } })) }
+  return { ...b, nodes: b.nodes.map((n) => ({ ...n, data: { ...n.data, pattern: p.patterns[n.id], tech: techOf(p.builtWith[n.id]), stages: p.steps[n.id], ...(p.main.includes(n.id) && { level: 'main' as const }), ...(n.type === 'project' && { notes: `${l.what}.\nDocumentation: ${l.docs}` }) } })) }
 }

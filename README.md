@@ -197,6 +197,7 @@ Costs add up by themselves. Beside each project's name, or under it, stands what
 | See what is open and what is decided | Choose **Decisions and notes** at the top. Click a name to go there, or a decision to open it. A decision about something you removed stays in the list |
 | See more than four lines | The board shows at most four lines under one thing, open questions first, and then how many more there are. Click it to see them all |
 | Turn a loose Branch card into a decision | Right-click it and choose **Turn into a decision**. A Branch is for a choice the software makes while it runs |
+| Write down the language, framework, library or product, such as which queue | Click the component and choose or type it under **Built with** |
 | Mark a design pattern, such as Adapter | Click the component and choose it under **Pattern** |
 | Start from a popular library | Choose **Start from a library** on the left. LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK and Microsoft Agent Framework are ready, with what runs in which resource and what is inside |
 
@@ -208,7 +209,7 @@ Costs add up by themselves. Beside each project's name, or under it, stands what
 | See what something touches | Click it. Everything else fades. In Flow, everything before and after it stays bright, and moving dots show which way things go. Click a project's name to see that for all of it |
 | See the steps inside a workflow | In Flow, click a component that says how many steps it has. In Services, click a row. Click a step for details, and Esc to go back. Claude can add the steps |
 | See where a component runs | Click it to see what it **runs in**, or click a resource to see what is **inside it** |
-| See where a pattern is used | Choose **Patterns** at the top, then the pattern |
+| See everything that uses Python, RabbitMQ or a pattern | Choose **Highlight** at the top, then what you look for |
 | See only the structure | In Flow, choose **Structure only**. Tools, code and details are left out. What runs inside a host or cloud is shown as that one resource |
 | See projects next to each other | In Flow, use the two buttons beside **Structure only**: one below the other, or side by side |
 | Change the order of the projects | In Flow, drag a project by its name, or click the name and use the buttons on the right. Boxes keeps its own places |

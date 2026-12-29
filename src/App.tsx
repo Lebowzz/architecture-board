@@ -20,6 +20,8 @@ import { graph, levelOf, opened, shown, within } from './flow'
 import { following } from './carry'
 import { CLIP, clipOf, paste, readClip } from './clip'
 import { PatternIcon, patternOf, patterns } from './patterns'
+import { BuiltWith } from './builtwith'
+import { ALL, techKinds, techText, usedTech, versionsText } from './tech'
 import { Services } from './services'
 import { Icon, Menu, Picking, cancelPick, link, removeSeen, targetAt, useMenu, give, laterThan, projectAt } from './menu'
 import { LibraryPicker } from './librarypicker'
@@ -144,7 +146,7 @@ function Details({ hide, more }: { hide(ids: string[]): void; more: More }) {
         {n.type === 'part' && <><div className="pair"><label htmlFor="d-pattern">Pattern</label>
           <select id="d-pattern" value={n.data.pattern ?? ''} onChange={(e) => S.patch(n.id, { pattern: e.target.value || undefined })}>
             <option value="">None</option>{patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select></div>{n.data.pattern && <p className="hintline">{patternOf(n.data.pattern)!.hint}</p>}</>}
+          </select></div>{n.data.pattern && <p className="hintline">{patternOf(n.data.pattern)!.hint}</p>}<BuiltWith key={`tech ${n.id}`} n={n} /></>}
         {n.type === 'project' && <fieldset><legend>Color</legend><div className="swatches">{colors.map((c) => <button key={c} aria-label={`Color ${c}`} aria-pressed={n.data.color === c} style={{ background: c }} onClick={() => S.patch(n.id, { color: c })} />)}</div></fieldset>}
         <NotesEditor key={n.id} n={n} />
         {(box?.type === 'area' || inside.length > 0 || before.length > 0 || after.length > 0) && <div className="part-of">
@@ -264,7 +266,7 @@ function Toast() {
 function Find() {
   const [q, setQ] = useState(''), [i, setI] = useState(0), nodes = useBoard((s) => s.nodes), flow = useReactFlow()
   const view = useBoard((s) => s.view), on = shown({ nodes, edges: useBoard((s) => s.edges), view, open: useBoard((s) => s.open), plain: useBoard((s) => s.plain), decisions: useBoard((s) => s.decisions), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden), peek: useBoard((s) => s.peek) }).nodes
-  const hits = q.trim() ? on.filter((n) => `${n.data.label} ${n.data.detail ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
+  const hits = q.trim() ? on.filter((n) => `${n.data.label} ${n.data.detail ?? ''} ${n.data.tech?.map(techText).join(' ') ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
   const go = (n: BNode) => { const p = abs(on, n), s = size(n); setQ(''); closeCompare(); if (view === 'services') useBoard.getState().setView('flow'); useBoard.getState().select([n.id]); void flow.setCenter(p.x + s.w / 2, p.y + s.h / 2, { zoom: isBox(n) ? 0.7 : 1, duration: 400 }) }
   return (
     <div className="find">
@@ -358,7 +360,7 @@ function Toolbar() {
         {pick(across, 'Side by side', 'Projects next to each other. Drag a project by its name to change the order.', () => { S.setAcross(true); void fit() }, 'across', 'columns')}
       </fieldset>}
       {view === 'boxes' && !readOnly && <button data-do="tidy" title="Put everything neatly next to each other, wider than tall" onClick={() => { S.tidy(); void fit() }}>Tidy up</button>}
-      {!(plain && flow) && <PatternBar />}
+      {!(plain && flow) && <Highlight />}
       {!readOnly && <Drop id="drag-options" title="What happens when you drag something to another project" label={<><Icon id={mode === 'copy' ? 'copy' : 'move'} /><span>Drag to {mode === 'copy' ? 'copy' : 'move'}{flow && follow && <span className="wide"> with what follows</span>}</span></>}>
         <h3>When you drag to another project</h3>
         <fieldset><legend>Copy or move</legend>
@@ -379,17 +381,24 @@ function Toolbar() {
   )
 }
 
-/** The patterns on this board. Choosing one lights up the parts that use it. */
-function PatternBar() {
+/** What components are built with, and their patterns. Choosing one lights up what uses it. */
+function Highlight() {
   const { nodes } = within({ nodes: useBoard((s) => s.nodes), edges: useBoard((s) => s.edges), decisions: useBoard((s) => s.decisions), only: useBoard((s) => s.only), hidden: useBoard((s) => s.hidden), peek: useBoard((s) => s.peek) }), spot = useBoard((s) => s.spot), S = useBoard.getState()
-  const used = patterns.map((p) => ({ ...p, n: nodes.filter((n) => n.data.pattern === p.id).length })).filter((p) => p.n), on = used.find((p) => p.id === spot)
-  if (!used.length) return null
+  const used = patterns.map((p) => ({ ...p, n: nodes.filter((n) => n.data.pattern === p.id).length })).filter((p) => p.n), tech = usedTech(nodes.map((n) => n.data))
+  const on = used.find((p) => p.id === spot), lit = tech.find((t) => t.spot === spot), all = spot === ALL && tech.length > 0, some = !!on || !!lit || all
+  // What was pointed out can be gone, after a change or an undo.
+  useEffect(() => { if (spot && !some) useBoard.setState({ spot: undefined }) }, [spot, some])
+  if (!used.length && !tech.length) return null
+  const pick = (id: string, icon: React.ReactNode, name: string, n: number, hint?: string) => <button key={id} data-pattern={id} aria-pressed={spot === id} onClick={() => S.setSpot(spot === id ? undefined : id)}><b>{icon}{name}<small>{n}</small></b>{hint && <small>{hint}</small>}</button>
   return <>
-    <Drop id="patterns" on={!!on} title={on ? on.hint : 'The design patterns on this board. Choose one to see where it is used'} label={on ? <><PatternIcon id={on.id} /><span>{on.name}</span></> : <><Icon id="spot" /><span>Patterns</span><small>{used.length}</small></>}>
-      <h3>Show where a pattern is used</h3>
-      <div role="group" aria-label="Design patterns">{used.map((p) => <button key={p.id} data-pattern={p.id} aria-pressed={spot === p.id} onClick={() => S.setSpot(spot === p.id ? undefined : p.id)}><b><PatternIcon id={p.id} />{p.name}<small>{p.n}</small></b><small>{p.hint}</small></button>)}</div>
+    <Drop id="patterns" on={some} title="Choose a language, framework, library, product or pattern to see where it is used" label={on ? <><PatternIcon id={on.id} /><span>{on.name}</span></> : <><Icon id="spot" /><span>{lit ? lit.tech.name : all ? 'Built with' : 'Highlight'}</span>{!some && <small>{used.length + tech.length}</small>}</>}>
+      <h3>Show where it is used</h3>
+      {tech.length > 0 && <div role="group" aria-label="Built with">
+        {techKinds.map((k) => { const mine = tech.filter((t) => t.tech.kind === k.id); return mine.length > 0 && <div key={k.id} className="techs"><h4 className="kindof">{k.many}</h4>{mine.map((t) => <button key={t.spot} data-pattern={t.spot} aria-pressed={spot === t.spot} title={versionsText(t)} onClick={() => S.setSpot(spot === t.spot ? undefined : t.spot)}>{t.tech.name}<small>{t.n}</small></button>)}</div> })}
+        {pick(ALL, null, 'All of it at once', nodes.filter((n) => n.data.tech?.length).length, 'Labels every component with what it is built with')}</div>}
+      {used.length > 0 && <div role="group" aria-label="Design patterns">{tech.length > 0 && <h4 className="kindof">Patterns</h4>}{used.map((p) => pick(p.id, <PatternIcon id={p.id} />, p.name, p.n, p.hint))}</div>}
     </Drop>
-    {on && <button className="icon" data-do="spot-off" aria-label="Show all components again" title="Show all components again (Esc)" onClick={() => S.setSpot()}><Icon id="close" /></button>}
+    {some && <button className="icon" data-do="spot-off" aria-label="Show all components again" title="Show all components again (Esc)" onClick={() => S.setSpot()}><Icon id="close" /></button>}
   </>
 }
 

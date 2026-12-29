@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { Position, type Edge, type Node, type OnEdgesChange, type OnNodesChange, type XYPosition } from '@xyflow/react'
 import { H, W, areas, kindOf } from './kinds'
 import { patternOf } from './patterns'
+import { readTech, type Tech } from './tech'
 import { readStages, type Panel, type Stage } from './steps'
 import type { Guide, Route } from './flow'
 import { structure } from './structure'
@@ -38,6 +39,8 @@ export type Data = {
   pins?: Pin[]
   /** Design pattern, one of patterns.tsx */
   pattern?: string
+  /** The language, framework, library or product it is built with */
+  tech?: Tech[]
   level?: Level
   /** The steps inside it, for a workflow */
   stages?: Stage[]
@@ -209,7 +212,7 @@ export function parseBoard(text: string): Full {
     const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined)
     const node = make(n.type, {
       after: Array.isArray(d.after) && d.after.length ? d.after.filter((a: any) => typeof a?.id === 'string').slice(0, 200).map((a: any) => ({ id: a.id, via: str(a.via) })) : undefined, kind, order: n.type === 'project' && Number.isFinite(d.order) ? d.order : undefined, label: str(d.label) ?? 'Untitled', detail: str(d.detail), notes: str(d.notes), pins: readPins(d.pins), from: str(d.from), fromColor: hex(d.fromColor),
-      color: hex(d.color) ?? (n.type === 'project' ? colors[0] : undefined), status: statuses.find((s) => s.id === d.status)?.id, pattern: n.type === 'part' ? patternOf(d.pattern)?.id : undefined, level: n.type === 'part' ? levels.find((l) => l.id === d.level)?.id : undefined, stages: n.type === 'part' && d.stages !== undefined ? readStages(d.stages) : undefined,
+      color: hex(d.color) ?? (n.type === 'project' ? colors[0] : undefined), status: statuses.find((s) => s.id === d.status)?.id, pattern: n.type === 'part' ? patternOf(d.pattern)?.id : undefined, tech: n.type === 'part' ? readTech(d.tech) : undefined, level: n.type === 'part' ? levels.find((l) => l.id === d.level)?.id : undefined, stages: n.type === 'part' && d.stages !== undefined ? readStages(d.stages) : undefined,
     }, { x: num(n.position?.x, 0), y: num(n.position?.y, 0) }, { id: n.id, parentId: str(n.parentId) })
     if (n.type !== 'part') { node.width = num(n.width, node.width!); node.height = num(n.height, node.height!) }
     return node
@@ -224,7 +227,7 @@ export function parseBoard(text: string): Full {
   }))
   return { ...fromNotes(order, readDecisions(raw.decisions)), edges, uses: readUses(raw.uses) }
 }
-const more = (b: Full) => b.decisions.length > 0 || Object.keys(b.uses).length > 0 || b.nodes.some((n) => n.data.pins?.some((p) => p.amount !== undefined || p.out))
+const more = (b: Full) => b.decisions.length > 0 || Object.keys(b.uses).length > 0 || b.nodes.some((n) => n.data.tech?.length || n.data.pins?.some((p) => p.amount !== undefined || p.out))
 export const boardText = ({ nodes, edges, decisions, uses }: Full) => JSON.stringify({
   app: 'architecture-board', version: more({ nodes, edges, decisions, uses }) ? 2 : 1,
   nodes: nodes.map((n) => ({ id: n.id, type: n.type, parentId: n.parentId, position: n.position, width: n.width, height: n.height, data: n.data })),
@@ -264,7 +267,7 @@ type State = Full & {
   setGuest(g?: State['guest']): void
   /** Puts back what a drag in Boxes moved, as if it never started */
   unmove(): void
-  /** The pattern being pointed out */
+  /** What is being pointed out: a pattern, or something components are built with. See spotted in tech.ts */
   spot?: string
   /** The component whose steps are shown, and the step being looked at */
   open?: string; step?: string
@@ -525,7 +528,7 @@ export const useBoard = create<State>((set, get) => {
       get().say(`Started ${label} from ${old.data.label}`, true)
       return made
     },
-    patch: (id, data) => { rememberTyping(id + Object.keys(data)); set((s) => { const nodes = s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)); return 'status' in data || 'label' in data ? { nodes, decisions: follow(s.decisions, s.nodes, nodes) } : { nodes } }) },
+    patch: (id, data) => { if ('tech' in data) remember(); else rememberTyping(id + Object.keys(data)); set((s) => { const nodes = s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...data } } : n)); return 'status' in data || 'label' in data ? { nodes, decisions: follow(s.decisions, s.nodes, nodes) } : { nodes } }) },
     setDecision: (d, typing) => {
       if (typing) rememberTyping(`decision ${d.id} ${typing}`); else remember()
       set((s) => { const was = s.decisions.find((x) => x.id === d.id), next = settled(was, named([d], s.nodes)[0]); return { decisions: was ? s.decisions.map((x) => (x === was ? next : x)) : [...s.decisions, next] } })

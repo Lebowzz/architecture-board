@@ -1,4 +1,5 @@
 // Options side by side: the projects that are choices of one decision, in a table that is filled in on the spot.
+import { usedTech } from './tech'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { amountText, many, partsText, type Sum, type Total } from './costs'
@@ -109,7 +110,7 @@ export function CompareTable({ d }: { d: Decision }) {
   const first = [...(chosen ? [chosen] : []), ...d.choices.filter((c) => c !== chosen)].slice(0, COLUMNS).map((c) => c.id), asked = cols.filter((id) => d.choices.some((c) => c.id === id)), on = d.choices.length <= COLUMNS ? d.choices.map((c) => c.id) : asked.length ? [...asked, ...first.filter((id) => !asked.includes(id))].slice(0, COLUMNS) : first
   const options = d.choices.filter((c) => on.includes(c.id)).map((c) => {
     const p = nodes.find((n) => n.id === c.project && n.type === 'project'), inside = p ? withInside(nodes, [p.id]) : new Set<string>(), all = nodes.filter((n) => inside.has(n.id)), mark: Mark | undefined = chosen ? (c === chosen ? 'chosen' : 'not') : c === hint ? 'suggested' : undefined
-    return { c, p, mark, t: p && totalOf(p.id, { nodes, uses }), gone: !!c.project && !p, risks: all.flatMap((n) => (n.data.pins ?? []).filter((x) => x.kind === 'risk').map((x) => ({ n, x }))), open: decisions.filter((x) => x.id !== d.id && isOpen(x) && inside.has(x.on ?? '')), unsure: all.filter((n) => n.data.status === 'undecided') }
+    return { c, p, mark, tech: usedTech(all.map((n) => n.data)), t: p && totalOf(p.id, { nodes, uses }), gone: !!c.project && !p, risks: all.flatMap((n) => (n.data.pins ?? []).filter((x) => x.kind === 'risk').map((x) => ({ n, x }))), open: decisions.filter((x) => x.id !== d.id && isOpen(x) && inside.has(x.on ?? '')), unsure: all.filter((n) => n.data.status === 'undecided') }
   })
   type Option = (typeof options)[number]
   const without = (c: Choice) => { const next = { choices: d.choices.filter((x) => x.id !== c.id), picked: chosen === c ? undefined : d.picked, suggested: d.suggested === c.id ? undefined : d.suggested }; if (isEmpty({ ...d, ...next })) { S.removeDecision(d.id); closeCompare() } else save(next) }
@@ -145,6 +146,7 @@ export function CompareTable({ d }: { d: Decision }) {
           <tbody>
             {row('yes', 'Why yes', (o) => text(o, 'yes', 'Why yes'))}
             {row('no', 'Why not', (o) => text(o, 'no', 'Why not'))}
+            {options.some((o) => o.tech.length) && row('tech', 'Built with', (o) => o.tech.length ? <div className="cellitem">{o.tech.map((t) => t.tech.name).join(', ')}</div> : <span className="unknown">None noted</span>)}
             {row('month', <>Each month{perUse.filter((u) => uses[u] !== undefined).map((u) => <small key={u}>at {counted(uses[u])} {u}</small>)}</>, (o) => <><Money t={o.t} per="month" /><small>{o.t ? partsText(o.t) : o.gone ? 'Its drawing was removed' : 'Not drawn yet'}</small>{o.t && (o.t.sums.length > 0 || o.t.missed.length > 0) && <button className="linky" data-do="how-made" aria-expanded={which === o} aria-label={`How the costs of ${o.c.text} are made`} onClick={() => setMade(which === o ? null : o.c.id)}>How it is made</button>}</>)}
             {row('once', 'Once', (o) => <Money t={o.t} per="once" />)}
             {row('risks', 'Risks', (o) => <>{!o.risks.length && <span className={`unknown ${off || !o.p ? '' : 'inshot'}`}>None noted</span>}

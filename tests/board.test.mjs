@@ -118,6 +118,40 @@ const tests = {
     assert.deepEqual(await page.locator('.part:not(.dim)').evaluateAll((l) => l.map((x) => x.closest('.react-flow__node').dataset.id)), ['s4'])
     await page.keyboard.press('Escape'); await page.waitForTimeout(100); assert.equal(await page.locator('.part.dim').count(), 0)
   }, 'flow'),
+  'built with: write down, offer, highlight, find, keep': () => world(async ({ page, disk, url }) => {
+    const node = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), tech = async (id) => (await disk()).board.nodes.find((n) => n.id === id).data.tech, lit = () => page.locator('.part:not(.dim)').evaluateAll((l) => l.map((x) => x.closest('.react-flow__node').dataset.id).sort())
+    await node('s8').click(); const field = page.locator('#d-tech')
+    // A click on what is offered for this kind of component, a known name with its version, and one nobody knows.
+    await page.locator('#tech-offers [data-tech="SendGrid"]').click(); await field.fill('python 3.12'); await page.keyboard.press('Enter')
+    await field.fill('Our mail kit'); await page.locator('.offers p', { hasText: 'Our mail kit' }).waitFor(); await page.locator('#tech-offers button', { hasText: 'Library' }).click(); await saved(page)
+    assert.deepEqual(await tech('s8'), [{ kind: 'language', name: 'Python', version: '3.12' }, { kind: 'library', name: 'Our mail kit' }, { kind: 'product', name: 'SendGrid' }])
+    // The same thing is offered once more only while it is not there yet, and a version can be changed.
+    await field.fill('sendgrid'); assert.equal(await page.locator('#tech-offers button').count(), 0); await field.fill('')
+    await page.getByLabel('Version of SendGrid').fill('4'); await page.keyboard.press('Enter'); await saved(page); assert.equal((await tech('s8'))[2].version, '4')
+    await page.getByLabel('Remove Our mail kit').click(); await saved(page); assert.equal((await tech('s8')).length, 2); await page.keyboard.press('Control+z'); await saved(page); assert.equal((await tech('s8')).length, 3)
+    await page.keyboard.press('Escape'); await page.reload(); await page.locator('[data-do="patterns"]').click(); await page.locator('[data-pattern="tech:language:python"]').click(); await page.waitForTimeout(250)
+    assert.deepEqual(await lit(), ['n4', 'n5', 's8']); assert.equal(await node('s8').locator('.techhit').textContent(), 'Python 3.12')
+    await page.keyboard.press('Escape'); await page.waitForTimeout(100); assert.equal(await page.locator('.part.dim').count(), 0)
+    await node('n5').click(); await page.locator('[data-do="tech-spot"]').first().click(); await page.waitForTimeout(250); assert.deepEqual(await lit(), ['n4', 'n5', 's8']); await page.keyboard.press('Escape')
+    // Gone from the board, so nothing stays dimmed.
+    await page.locator('[data-do="patterns"]').click(); await page.locator('[data-pattern="tech:product:rabbitmq"]').click(); await page.locator('.part.dim').first().waitFor()
+    await node('n6').click(); await page.getByLabel('Remove RabbitMQ').click(); await page.keyboard.press('Escape'); await page.waitForTimeout(250); assert.equal(await page.locator('.part.dim').count(), 0)
+    await page.locator('#find-board').fill('postgres'); await page.locator('.find button', { hasText: 'Orders' }).first().waitFor()
+  }, 'flow'),
+  'built with: Claude, copies, and older apps': () => world(async ({ page, disk, env, home }) => {
+    const c = await claude(env, 'shop', ['Example']), run = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }); if (r.isError) throw new Error(r.content[0].text); return JSON.parse(r.content[0].text) }
+    try {
+      // Known names need no kind and get their usual spelling. Others do.
+      await run('update', { id: 's10', built_with: [{ name: 'amazon s3' }, { name: 'Our uploader', is: 'library', version: '2.1' }] })
+      await assert.rejects(run('update', { id: 's10', built_with: [{ name: 'Whatsit' }] }), /Say what .Whatsit. is/); await assert.rejects(run('update', { id: 'shop', built_with: [{ name: 'Python' }] }), /Only a component/)
+      const { ids } = await run('add_many', { components: [{ ref: 'q', kind: 'queue', name: 'Mail queue', built_with: [{ name: 'Azure Service Bus' }], in: 'shop-run' }] }).then(() => run('get_board')).then((b) => ({ ids: b.components }))
+      assert.deepEqual(ids.find((x) => x.name === 'Mail queue').built_with, [{ is: 'product', name: 'Azure Service Bus' }]); assert.deepEqual(ids.find((x) => x.id === 's10').built_with, [{ is: 'library', name: 'Our uploader', version: '2.1' }, { is: 'product', name: 'Amazon S3' }])
+      await run('move', { ids: ['s10'], to: 'next-data', copy: true }); await saved(page); assert.deepEqual(find(await disk(), 'Product photos').map((n) => n.data.tech?.length), [2, 2], 'a copy keeps it')
+      // An app from before this finds no board in the file, and refuses it instead of losing the details.
+      assert.ok(!JSON.parse(await readFile(path.join(home, 'Example.board.json'), 'utf8')).board)
+      await run('update', { id: 's10', built_with: [] }); await saved(page); assert.equal((await disk()).board.nodes.find((n) => n.id === 's10').data.tech, undefined)
+    } finally { await c.close() }
+  }, 'flow'),
   'links are drawn in a window that is hidden behind others': () => world(async ({ page, disk }) => {
     // Such a window gets no resize events.
     await page.addInitScript(() => { window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } })
@@ -358,7 +392,7 @@ const tests = {
     const put = async (board, p = page) => { const { rev } = await get('Example'), r = await fetch(`${url}/api/files/Example`, { method: 'PUT', headers, body: JSON.stringify({ rev, board, by: 'You' }) }); assert.ok(r.ok, await r.text()); await p.waitForTimeout(1800); await saved(p) }
     const said = (f) => (f.board.decisions ?? []).map((d) => [d.on ?? d.was ?? '', d.question ?? '', d.choices.map((c) => c.text + (c.id === d.picked ? '!' : '')).join('|')].join('/')).sort(), at = (id) => page.locator(`.react-flow__node[data-id="${id}"]`), rename = async (id, name) => { await at(id).click(); await page.locator('#d-name').fill(name); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await saved(page) }
     // An older board opens and stays as it is on disk. Its questions and decisions are read whole, and one of 60 letters is not cut.
-    const f0 = await raw(), long = 'One database for the shop, the till and the stock, from May.'; assert.equal(long.length, 60); assert.equal(f0.format, 1); assert.ok(!('decisions' in f0.board))
+    const f0 = { format: 1, board: (await disk()).board }, long = 'One database for the shop, the till and the stock, from May.'; assert.equal(long.length, 60); for (const n of f0.board.nodes) delete n.data.tech
     f0.board.nodes.find((n) => n.id === 's5').data.pins = [{ id: 'p1', kind: 'cost', text: '€40 a month' }, { id: 'p2', kind: 'decision', text: long }, { id: 'p3', kind: 'question', text: 'Who counts the stock?' }]
     f0.board.nodes.find((n) => n.id === 's6').data.pins = [{ id: 'p2', kind: 'question', text: 'Search by meaning?' }]
     await writeFile(file, JSON.stringify(f0)); await page.reload(); await page.locator('.part').first().waitFor(); await page.waitForTimeout(1200); assert.deepEqual(await raw(), f0, 'opening changes nothing')

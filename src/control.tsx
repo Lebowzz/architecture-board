@@ -14,6 +14,7 @@ import { costOf, many } from './costs'
 import { claudeCost, notesOut as pinsOut } from './costargs'
 import { projectNow, totalOut } from './costview'
 import { patternOf, patterns } from './patterns'
+import { knownTech, readTech, splitVersion, TECH, techKinds, TECHS, VERSION, type Tech } from './tech'
 import { levelOf, shown, within } from './flow'
 import { readStages } from './steps'
 import { useDisk, windowId } from './disk'
@@ -85,6 +86,17 @@ const link = (id: unknown) => useBoard.getState().edges.find((e) => e.id === id)
 const idList = (v: unknown, min = 1) => { if (!Array.isArray(v) || v.length < min || v.some((x) => typeof x !== 'string')) throw new Refuse('ids must be a list of ids.'); return [...new Set(v as string[])] }
 const color = (v: unknown) => { if (typeof v !== 'string' || !/^#[0-9a-f]{6}$/i.test(v)) throw new Refuse('color must look like #2456d6.'); return v }
 const kindName = (v: unknown, area: boolean) => { const all = area ? areas : kinds; if (!all.some((k) => k.id === v)) throw new Refuse(`There is no ${area ? 'area' : 'component'} kind “${String(v)}”. Use one of: ${all.map((k) => k.id).join(', ')}.`); return v as string }
+/** What something is built with. What it is may be left out for well-known names. */
+function techIn(v: unknown): Tech[] | undefined {
+  if (!Array.isArray(v)) throw new Refuse('built_with must be a list.')
+  if (v.length > TECHS) throw new Refuse(`A component can have up to ${TECHS} things it is built with, so name only the main ones.`)
+  return readTech(v.map((x) => {
+    const given = need(x?.name, 'name in built_with'), { name, version } = x.version === undefined ? splitVersion(given) : { name: given, version: text(x.version, 'version', 200).trim() }, known = knownTech(name), kind = x.is ?? known?.kind
+    if (name.length > TECH || (version?.length ?? 0) > VERSION) throw new Refuse(`In built_with, a name has up to ${TECH} characters and a version up to ${VERSION}: “${given}” is too long.`)
+    if (!techKinds.some((k) => k.id === kind)) throw new Refuse(`Say what “${name}” is: language, framework, library or product.`)
+    return { kind, name: known?.name ?? name, version }
+  }))
+}
 function details(a: any): Partial<Data> {
   const d: Partial<Data> = {}
   if (a.name !== undefined) d.label = need(a.name, 'name')
@@ -93,6 +105,7 @@ function details(a: any): Partial<Data> {
   if (a.status !== undefined) { if (a.status !== '' && !statuses.some((s) => s.id === a.status)) throw new Refuse('status must be keep, rework, drop, new, undecided or empty.'); d.status = a.status || undefined }
   if (a.importance !== undefined) { const l = a.importance === 'supporting' ? 'minor' : a.importance; if (l !== '' && !levels.some((x) => x.id === l)) throw new Refuse('importance must be main, normal, supporting or empty.'); d.level = l || undefined }
   if (a.pattern !== undefined) { if (a.pattern !== '' && !patternOf(a.pattern)) throw new Refuse(`pattern must be empty or one of: ${patterns.map((p) => p.id).join(', ')}.`); d.pattern = a.pattern || undefined }
+  if (a.built_with !== undefined) d.tech = techIn(a.built_with)
   return d
 }
 
@@ -155,7 +168,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
       file: useDisk.getState().name,
       projects: inOrder(some).map((n) => ({ id: n.id, name: n.data.label, color: n.data.color, short_notes: pinsOut(n.data), total: totalOut(n.id), choice: choiceOut(n.id) })),
       areas: some.filter((n) => n.type === 'area').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, in: n.parentId, short_notes: pinsOut(n.data) })),
-      components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, short_notes: pinsOut(n.data), status: n.data.status, status_why: whyOf(useBoard.getState().decisions, n), pattern: n.data.pattern, importance: levelOf(n.data) === 'minor' ? 'supporting' : levelOf(n.data), steps: n.data.stages?.reduce((t, s) => t + s.steps.length, 0), in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
+      components: some.filter((n) => n.type === 'part').map((n) => ({ id: n.id, name: n.data.label, kind: n.data.kind, detail: n.data.detail, notes: n.data.notes, short_notes: pinsOut(n.data), status: n.data.status, status_why: whyOf(useBoard.getState().decisions, n), pattern: n.data.pattern, built_with: n.data.tech?.map((t) => ({ is: t.kind, name: t.name, version: t.version })), importance: levelOf(n.data) === 'minor' ? 'supporting' : levelOf(n.data), steps: n.data.stages?.reduce((t, s) => t + s.steps.length, 0), in: n.parentId, project: projectOf(nodes, n.id)?.id, from: n.data.from })),
       connections: edges.filter((e) => ids.has(e.source) || ids.has(e.target)).map((e) => ({ id: e.id, from: e.source, to: e.target, label: e.data?.label, dashed: !!e.data?.dashed })),
       decisions: useBoard.getState().decisions.filter((d) => (isOpen(d) || isDecided(d)) && (!only || ids.has(d.on ?? '') || d.choices.some((c) => c.project === only.id))).map(decisionOut),
       uses: useBoard.getState().uses,
@@ -180,7 +193,7 @@ const commands: Record<string, (a: any) => Promise<unknown>> = {
     const n = node(a.id), d = details(a)
     if (a.kind !== undefined) { if (n.type === 'project') throw new Refuse('A project has no kind.'); d.kind = kindName(a.kind, n.type === 'area') }
     if (a.color !== undefined) { if (n.type !== 'project') throw new Refuse('Only a project has its own color.'); d.color = color(a.color) }
-    if ((d.pattern || d.level) && n.type !== 'part') throw new Refuse('Only a component can have a pattern or an importance.')
+    if ((d.pattern || d.level || d.tech) && n.type !== 'part') throw new Refuse('Only a component can have a pattern, an importance or things it is built with.')
     const why = a.why === undefined ? undefined : short(a.why, 'why', REASON) ?? '', status = 'status' in d ? d.status : n.data.status
     if (why !== undefined && (n.type !== 'part' || !status || status === 'undecided')) throw new Refuse('why says why a component is marked keep, rework, drop or new, so give it with one of those as status.')
     if (!Object.keys(d).length && why === undefined) throw new Refuse('Say what to change.')
